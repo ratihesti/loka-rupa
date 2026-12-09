@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html>
+
+<head>
+    <title>Firebase a Leaflet Map</title>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.7.1/dist/leaflet.css" />
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/7.0.1/css/all.min.css" />
+
+    <style>
+        html,
+        body {
+            margin: 0;
+            padding: 0;
+        }
+
+        #map {
+            width: 100vw;
+            height: 100vh;
+        }
+    </style>
+</head>
+
+<body>
+    <div id="map"></div>
+
+    <script src="https://unpkg.com/leaflet@1.7.1/dist/leaflet.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/8.6.8/firebase-app.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/8.6.8/firebase-database.js"></script>
+
+    <script>
+        const firebaseConfig = {
+            apiKey: "AIzaSyAtep5jNAogLJuKIu90uPHlyyrHjs4G2",
+            authDomain: "pgpbl2026-ec10d.firebaseapp.com",
+            databaseURL: "https://pgpbl2026-ec10d-default-rtdb.firebaseio.com",
+            projectId: "pgpbl2026-ec10d",
+            storageBucket: "pgpbl2026-ec10d.firebasestorage.app",
+            messagingSenderId: "89873663067",
+            appId: "1:89873663067:web:0728f235b7d3653466eb7e",
+            measurementId: "G-B569NXW7XK"
+        };
+
+        // Initialize Firebase
+        firebase.initializeApp(firebaseConfig);
+        const database = firebase.database();
+
+        // Initialize the map
+        const map = L.map('map').setView([-7.7956, 110.3695], 13);
+
+        // Add map background
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+            attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+        }).addTo(map);
+
+        // Get data from Firebase
+        const pointsRef = database.ref("/points");
+
+        // Delete point
+        function deletePoint(key) {
+            if (confirm("Yakin akan menghapus point ini?")) {
+                pointsRef.child(key).remove()
+                    .then(() => {
+                        alert("Data lokasi berhasil dihapus!");
+                        window.location.reload();
+                    })
+                    .catch((error) => {
+                        alert("Gagal menghapus data lokasi!");
+                        console.error(error);
+                    });
+            }
+        }
+
+        pointsRef.on('value', (e) => {
+            const data = e.val();
+            console.log(data);
+
+            if (data) {
+                Object.keys(data).forEach((key) => {
+                    const point = data[key];
+
+                    if (point.coordinates) {
+                        point.coordinates = point.coordinates.split(",").map(Number);
+
+                        const marker = L.marker(point.coordinates).addTo(map);
+
+                        const popup = `
+                            <h2>${point.name}</h2>
+                            <p>
+                                ${point.description}
+                                <br>${point.coordinates}
+                                <br>
+                                <button
+                                    style="background-color: red; color: white; border: none; padding: 5px 10px; border-radius: 5px;"
+                                    onclick="deletePoint('${key}')"
+                                    title="Hapus data"
+                                >
+                                    <i class="fa-solid fa-trash"></i>
+                                </button>
+                            </p>
+                        `;
+
+                        if (point.name) {
+                            marker.bindPopup(popup);
+                        }
+                    }
+                });
+            }
+        }, (errorObject) => {
+            console.log("The read failed: " + errorObject.name);
+        });
+    </script>
+</body>
+
+</html>
