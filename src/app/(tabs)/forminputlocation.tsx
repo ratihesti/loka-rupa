@@ -1,7 +1,8 @@
+
+import { database } from '@/config/firebaseConfig';
 import * as Location from 'expo-location';
 import { Stack } from 'expo-router';
-import { initializeApp } from 'firebase/app';
-import { getDatabase, push, ref } from 'firebase/database';
+import { push, ref } from 'firebase/database';
 import { useState } from 'react';
 import {
     ActivityIndicator,
@@ -16,36 +17,25 @@ import {
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 
-// For Firebase JS SDK v7.20.0 and later, measurementId is optional
-const firebaseConfig = {
-    apiKey: "AIzaSyAtep5jNAogLJuKIu90uPHlyyrHjsG42fM",
-    authDomain: "pgpbl2026-ec10d.firebaseapp.com",
-    databaseURL: "https://pgpbl2026-ec10d-default-rtdb.firebaseio.com",
-    projectId: "pgpbl2026-ec10d",
-    storageBucket: "pgpbl2026-ec10d.firebasestorage.app",
-    messagingSenderId: "89873663067",
-    appId: "1:89873663067:web:0728f235b7d3653466eb7e",
-    measurementId: "G-B569NXW7XK"
-};
-
-const firebaseApp = initializeApp(firebaseConfig);
-const database = getDatabase(firebaseApp);
-
 const App = () => {
     const [name, setName] = useState('');
+    const [artist, setArtist] = useState('');
+    const [category, setCategory] = useState('');
     const [description, setDescription] = useState('');
-    const [location, setLocation] = useState('');
-    const [accuration, setAccuration] = useState('');
+    const [address, setAddress] = useState('');
+    const [coordinates, setCoordinates] = useState('');
+    const [accuracy, setAccuracy] = useState('');
+    const [condition, setCondition] = useState('');
     const [loading, setLoading] = useState(false);
+    const [saving, setSaving] = useState(false);
 
-
-    // Get current location
+    // Mengambil koordinat GPS
     const getCoordinates = async () => {
         try {
             setLoading(true);
 
-            // 1. Cek apakah layanan GPS aktif
-            const isServicesEnabled = await Location.hasServicesEnabledAsync();
+            const isServicesEnabled =
+                await Location.hasServicesEnabledAsync();
 
             if (!isServicesEnabled) {
                 if (Platform.OS === 'android') {
@@ -54,31 +44,30 @@ const App = () => {
                     } catch {
                         Alert.alert(
                             'Layanan Lokasi Nonaktif',
-                            'Silakan aktifkan GPS / layanan lokasi di pengaturan perangkat Anda untuk melanjutkan.'
+                            'Silakan aktifkan GPS perangkat.'
                         );
                         return;
                     }
                 } else {
                     Alert.alert(
                         'Layanan Lokasi Nonaktif',
-                        'Silakan aktifkan GPS / layanan lokasi di pengaturan perangkat Anda untuk melanjutkan.'
+                        'Silakan aktifkan layanan lokasi perangkat.'
                     );
                     return;
                 }
             }
 
-            // 2. Minta izin akses lokasi
-            const { status } = await Location.requestForegroundPermissionsAsync();
+            const { status } =
+                await Location.requestForegroundPermissionsAsync();
 
             if (status !== 'granted') {
                 Alert.alert(
                     'Izin Ditolak',
-                    'Aplikasi memerlukan izin untuk mengakses lokasi perangkat.'
+                    'Aplikasi memerlukan izin untuk mengakses lokasi.'
                 );
                 return;
             }
 
-            // 3. Ambil posisi saat ini
             let currentLocation: Location.LocationObject | null = null;
 
             try {
@@ -86,140 +75,223 @@ const App = () => {
                     accuracy: Location.Accuracy.Balanced,
                 });
             } catch (posError) {
-                console.warn(
-                    'Gagal mendapatkan posisi realtime, mencoba posisi terakhir:',
-                    posError
-                );
-
-                currentLocation = await Location.getLastKnownPositionAsync({});
+                console.warn('Mencoba menggunakan lokasi terakhir:', posError);
+                currentLocation =
+                    await Location.getLastKnownPositionAsync({});
             }
 
             if (!currentLocation) {
                 Alert.alert(
                     'Gagal Mendapatkan Lokasi',
-                    'Tidak dapat menentukan lokasi saat ini. Pastikan GPS aktif dan coba beberapa saat lagi.'
+                    'Pastikan GPS aktif dan coba kembali.'
                 );
                 return;
             }
 
-            // 4. Simpan koordinat latitude dan longitude
-            const coords = `${currentLocation.coords.latitude},${currentLocation.coords.longitude}`;
-            setLocation(coords);
+            const coords =
+                `${currentLocation.coords.latitude},${currentLocation.coords.longitude}`;
 
-            // 5. Simpan akurasi lokasi
-            const accuracy = currentLocation.coords.accuracy;
-            setAccuration(
-                accuracy != null ? `${accuracy.toFixed(1)} m` : '-'
+            setCoordinates(coords);
+
+            const gpsAccuracy = currentLocation.coords.accuracy;
+
+            setAccuracy(
+                gpsAccuracy != null
+                    ? `${gpsAccuracy.toFixed(1)} m`
+                    : '-'
             );
 
         } catch (error: any) {
-            console.error('Error saat mengambil koordinat:', error);
+            console.error('Error lokasi:', error);
 
             Alert.alert(
                 'Error Lokasi',
-                error?.message || 'Terjadi kesalahan saat mengambil koordinat lokasi.'
+                error?.message || 'Gagal mengambil koordinat.'
             );
-
         } finally {
             setLoading(false);
+        }
+    };
+
+    // Menyimpan data mural
+    const saveMural = async () => {
+        if (
+            !name.trim() ||
+            !artist.trim() ||
+            !category.trim() ||
+            !description.trim() ||
+            !coordinates.trim() ||
+            !condition.trim()
+        ) {
+            Alert.alert(
+                'Data Belum Lengkap',
+                'Silakan lengkapi seluruh data mural yang wajib diisi.'
+            );
+            return;
+        }
+
+        try {
+            setSaving(true);
+
+            const muralsRef = ref(database, 'murals/');
+
+            const newMuralRef = await push(muralsRef, {
+                name: name.trim(),
+                artist: artist.trim(),
+                category: category.trim(),
+                description: description.trim(),
+                address: address.trim(),
+                coordinates: coordinates.trim(),
+                accuracy: accuracy,
+                condition: condition.trim(),
+                imageUrl: '',
+                createdAt: new Date().toISOString(),
+            });
+
+            Alert.alert(
+                'Data Tersimpan',
+                `Mural ${name} berhasil ditambahkan.`
+            );
+
+            console.log('Data mural tersimpan:', newMuralRef.key);
+
+            setName('');
+            setArtist('');
+            setCategory('');
+            setDescription('');
+            setAddress('');
+            setCoordinates('');
+            setAccuracy('');
+            setCondition('');
+
+        } catch (error) {
+            console.error('Error menyimpan mural:', error);
+            Alert.alert('Error', 'Gagal menyimpan data mural.');
+        } finally {
+            setSaving(false);
         }
     };
 
     return (
         <SafeAreaProvider style={{ flex: 1, backgroundColor: 'white' }}>
             <SafeAreaView style={{ flex: 1 }}>
-                <Stack.Screen options={{ title: 'Form Input Lokasi' }} />
+                <Stack.Screen options={{ title: 'Tambah Data Mural' }} />
 
                 <ScrollView
                     contentContainerStyle={styles.scrollContent}
                     keyboardShouldPersistTaps="handled"
                 >
-                    <Text style={styles.inputTitle}>Nama</Text>
+                    <Text style={styles.sectionTitle}>
+                        Informasi Mural
+                    </Text>
+
+                    <Text style={styles.inputTitle}>Nama Mural *</Text>
                     <TextInput
                         style={styles.input}
-                        placeholder="Isikan nama objek"
+                        placeholder="Masukkan nama mural"
                         value={name}
                         onChangeText={setName}
                     />
 
-                    <Text style={styles.inputTitle}>Deskripsi</Text>
+                    <Text style={styles.inputTitle}>Nama Seniman *</Text>
                     <TextInput
-                        editable
-                        multiline
-                        numberOfLines={4}
+                        style={styles.input}
+                        placeholder="Masukkan nama seniman"
+                        value={artist}
+                        onChangeText={setArtist}
+                    />
+
+                    <Text style={styles.inputTitle}>Kategori *</Text>
+                    <TextInput
+                        style={styles.input}
+                        placeholder="Contoh: Budaya, Lingkungan, Sosial"
+                        value={category}
+                        onChangeText={setCategory}
+                    />
+
+                    <Text style={styles.inputTitle}>Deskripsi *</Text>
+                    <TextInput
                         style={styles.textInput}
-                        placeholder="Isikan deskripsi objek"
+                        placeholder="Jelaskan mural dan maknanya"
                         value={description}
                         onChangeText={setDescription}
+                        multiline
+                        numberOfLines={4}
                     />
 
-                    <Text style={styles.inputTitle}>Koordinat</Text>
+                    <Text style={styles.sectionTitle}>
+                        Informasi Lokasi
+                    </Text>
+
+                    <Text style={styles.inputTitle}>Alamat / Wilayah</Text>
                     <TextInput
                         style={styles.input}
-                        placeholder="Isikan koordinat (contoh: -6.200000,106.816666)"
-                        value={location}
-                        onChangeText={setLocation}
+                        placeholder="Masukkan alamat atau wilayah mural"
+                        value={address}
+                        onChangeText={setAddress}
                     />
 
-                    <Text style={styles.inputTitle}>Accuration</Text>
+                    <Text style={styles.inputTitle}>Koordinat *</Text>
                     <TextInput
                         style={styles.input}
-                        placeholder="Isikan accuration (contoh: 5 meter)"
-                        value={accuration}
-                        onChangeText={setAccuration}
+                        placeholder="Latitude, Longitude"
+                        value={coordinates}
+                        onChangeText={setCoordinates}
+                    />
+
+                    <Text style={styles.inputTitle}>Akurasi GPS</Text>
+                    <TextInput
+                        style={styles.input}
+                        placeholder="Akurasi akan terisi otomatis"
+                        value={accuracy}
+                        editable={false}
                     />
 
                     <View style={styles.button}>
                         {loading ? (
-                            <ActivityIndicator
-                                size="small"
-                                color="#007AFF"
-                                style={styles.loader}
-                            />
+                            <ActivityIndicator size="small" color="#007AFF" />
                         ) : (
                             <Button
-                                title="Get Current Location"
+                                title="Ambil Lokasi GPS"
                                 onPress={getCoordinates}
-                                disabled={loading}
                             />
                         )}
                     </View>
 
+                    <Text style={styles.sectionTitle}>
+                        Kondisi Mural
+                    </Text>
+
+                    <Text style={styles.inputTitle}>Kondisi *</Text>
+                    <TextInput
+                        style={styles.input}
+                        placeholder="Contoh: Baik, Rusak, Memudar"
+                        value={condition}
+                        onChangeText={setCondition}
+                    />
+
+                    <Text style={styles.sectionTitle}>
+                        Foto Mural
+                    </Text>
+
+                    <View style={styles.photoPlaceholder}>
+                        <Text style={styles.photoText}>
+                            Foto mural akan ditambahkan nanti.
+                        </Text>
+                        <Text style={styles.photoSubtext}>
+                            Fitur unggah foto belum diaktifkan.
+                        </Text>
+                    </View>
+
                     <View style={styles.button}>
-                        <Button
-                            title="Save"
-                            onPress={async () => {
-                                try {
-                                    // Referensi database points
-                                    const locationsRef = ref(database, 'points/');
-
-                                    // Simpan data ke Firebase
-                                    const newLocationRef = await push(locationsRef, {
-                                        name: name,
-                                        description: description,
-                                        coordinates: location,
-                                        accuration: accuration,
-                                    });
-
-                                    // Notifikasi berhasil
-                                    Alert.alert(
-                                        'Data Tersimpan',
-                                        `Nama: ${name}\nKoordinat: ${location}\nAkurasi: ${accuration}`
-                                    );
-
-                                    console.log("Berhasil menyimpan data:", newLocationRef.key);
-
-                                    // Kosongkan form setelah berhasil
-                                    setName('');
-                                    setLocation('');
-                                    setAccuration('');
-
-                                } catch (e) {
-                                    console.error("Error adding data: ", e);
-                                    Alert.alert("Error", "Gagal menyimpan data");
-                                }
-                            }}
-                        />
+                        {saving ? (
+                            <ActivityIndicator size="small" color="#007AFF" />
+                        ) : (
+                            <Button
+                                title="Simpan Data Mural"
+                                onPress={saveMural}
+                            />
+                        )}
                     </View>
                 </ScrollView>
             </SafeAreaView>
@@ -227,37 +299,61 @@ const App = () => {
     );
 };
 
-
 const styles = StyleSheet.create({
     scrollContent: {
-        paddingBottom: 24,
+        paddingBottom: 30,
+    },
+    sectionTitle: {
+        fontSize: 18,
+        fontWeight: 'bold',
+        marginHorizontal: 12,
+        marginTop: 22,
+        marginBottom: 5,
+    },
+    inputTitle: {
+        marginLeft: 12,
+        marginTop: 12,
+        fontSize: 15,
+        fontWeight: '600',
     },
     input: {
-        height: 40,
+        height: 45,
         margin: 12,
         borderWidth: 1,
         padding: 10,
-        borderRadius: 5,
+        borderRadius: 6,
+        borderColor: '#cccccc',
     },
     textInput: {
         padding: 10,
         borderWidth: 1,
         margin: 12,
-        borderRadius: 5,
+        borderRadius: 6,
         height: 100,
-        textAlignVertical: "top",
-    },
-    inputTitle: {
-        marginLeft: 12,
-        marginTop: 12,
-        fontSize: 16,
-        fontWeight: '600',
+        textAlignVertical: 'top',
+        borderColor: '#cccccc',
     },
     button: {
         margin: 12,
     },
-    loader: {
-        paddingVertical: 8,
+    photoPlaceholder: {
+        margin: 12,
+        padding: 25,
+        borderWidth: 1,
+        borderStyle: 'dashed',
+        borderColor: '#aaaaaa',
+        borderRadius: 8,
+        alignItems: 'center',
+        backgroundColor: '#f7f7f7',
+    },
+    photoText: {
+        fontSize: 14,
+        fontWeight: '600',
+    },
+    photoSubtext: {
+        fontSize: 12,
+        color: '#777777',
+        marginTop: 5,
     },
 });
 

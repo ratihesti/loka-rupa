@@ -1,11 +1,11 @@
 {
   "expo": {
-    "name": "pgpbl-reactnative2026",
-    "slug": "pgpbl-reactnative2026",
+    "name": "Loka Rupa",
+    "slug": "loka-rupa",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
-    "scheme": "pgpblreactnative2026",
+    "scheme": "loka-rupa",
     "userInterfaceStyle": "automatic",
     "ios": {
       "icon": "./assets/expo.icon"

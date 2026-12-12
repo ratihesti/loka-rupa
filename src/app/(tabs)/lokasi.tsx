@@ -5,29 +5,13 @@ import {
     StyleSheet, TouchableOpacity, View
 } from 'react-native';
 
+import { database as db } from '@/config/firebaseConfig';
 import FontAwesome6 from '@expo/vector-icons/FontAwesome6';
-import { getApp, getApps, initializeApp } from 'firebase/app';
-import { getDatabase, onValue, ref, remove } from 'firebase/database';
+import { onValue, ref, remove } from 'firebase/database';
 
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { useRouter } from 'expo-router';
-
-// Firebase Configuration
-const firebaseConfig = {
-    apiKey: "AIzaSyAtep5jNAogLJuKIu90uPHlyyrHjs4G2",
-    authDomain: "pgpbl2026-ec10d.firebaseapp.com",
-    databaseURL: "https://pgpbl2026-ec10d-default-rtdb.firebaseio.com",
-    projectId: "pgpbl2026-ec10d",
-    storageBucket: "pgpbl2026-ec10d.firebasestorage.app",
-    messagingSenderId: "89873663067",
-    appId: "1:89873663067:web:0728f235b7d3653466eb7e",
-    measurementId: "G-B569NXW7XK"
-};
-
-// Initialize Firebase
-const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
-const db = getDatabase(app);
 
 export default function LokasiScreen() {
     const [sections, setSections] = useState<any[]>([]);

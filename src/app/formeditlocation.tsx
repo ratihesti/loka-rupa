@@ -1,8 +1,8 @@
 
+import { database } from '@/config/firebaseConfig';
 import * as Location from 'expo-location';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
-import { getApp, getApps, initializeApp } from 'firebase/app';
-import { getDatabase, ref, update } from 'firebase/database';
+import { ref, update } from 'firebase/database';
 import { useState } from 'react';
 
 import {
@@ -18,25 +18,6 @@ import {
 } from 'react-native';
 
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
-
-// Firebase Configuration
-const firebaseConfig = {
-    apiKey: "AIzaSyAtep5jNAogLJuKIu90uPHlyyrHjs4G2fM",
-    authDomain: "pgpbl2026-ec10d.firebaseapp.com",
-    databaseURL: "https://pgpbl2026-ec10d-default-rtdb.firebaseio.com",
-    projectId: "pgpbl2026-ec10d",
-    storageBucket: "pgpbl2026-ec10d.firebasestorage.app",
-    messagingSenderId: "89873663067",
-    appId: "1:89873663067:web:0728f235b7d3653466eb7e",
-    measurementId: "G-B569NXW7XK"
-};
-
-// Initialize Firebase
-const firebaseApp = getApps().length
-    ? getApp()
-    : initializeApp(firebaseConfig);
-
-const database = getDatabase(firebaseApp);
 
 const App = () => {
     const [loading, setLoading] = useState(false);
