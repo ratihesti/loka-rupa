@@ -107,6 +107,13 @@ export default function LokasiScreen() {
         });
     };
 
+    const handleDetail = (id: string) => {
+        router.push({
+            pathname: '/muraldetail',
+            params: { id },
+        });
+    };
+
     if (loading) {
         return (
             <ThemedView style={styles.container}>
@@ -132,7 +139,12 @@ export default function LokasiScreen() {
                     renderItem={({ item }) => (
                         <View style={styles.viewItem}>
                             <View style={styles.item}>
-                                <View style={styles.itemContent}>
+                                <TouchableOpacity
+                                    accessibilityRole="button"
+                                    accessibilityLabel={`Lihat detail mural ${item.name}`}
+                                    onPress={() => handleDetail(item.id)}
+                                    style={styles.itemContent}
+                                >
                                     <ThemedText style={styles.itemName}>
                                         {item.name}
                                     </ThemedText>
@@ -148,7 +160,10 @@ export default function LokasiScreen() {
                                     <ThemedText style={styles.itemData}>
                                         Alamat: {item.address || '-'}
                                     </ThemedText>
-                                </View>
+                                    <ThemedText style={styles.detailLink}>
+                                        Lihat detail
+                                    </ThemedText>
+                                </TouchableOpacity>
 
                                 <View style={styles.viewButton}>
                                     <TouchableOpacity
@@ -238,6 +253,12 @@ const styles = StyleSheet.create({
     itemData: {
         fontSize: 14,
         color: '#000'
+    },
+    detailLink: {
+        marginTop: 5,
+        fontSize: 13,
+        fontWeight: '600',
+        color: '#0275d8',
     },
     header: {
         fontSize: 24,
