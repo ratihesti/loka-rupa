@@ -1,6 +1,6 @@
 
-import { database } from '@/config/firebaseConfig';
 import { MuralPhotoDraftPicker } from '@/components/mural-photo-draft';
+import { database } from '@/config/firebaseConfig';
 import { useMuralPhotoDraft } from '@/hooks/use-mural-photo-draft';
 import * as Location from 'expo-location';
 import { Stack } from 'expo-router';
@@ -247,14 +247,14 @@ const App = () => {
     return (
         <SafeAreaProvider style={{ flex: 1, backgroundColor: 'white' }}>
             <SafeAreaView style={{ flex: 1 }}>
-                <Stack.Screen options={{ title: 'Tambah Data Mural' }} />
+                <Stack.Screen options={{ title: 'Add Mural' }} />
 
                 <ScrollView
                     contentContainerStyle={styles.scrollContent}
                     keyboardShouldPersistTaps="handled"
                 >
                     <Text style={styles.sectionTitle}>
-                        Informasi Mural
+                        Input Mural Baru
                     </Text>
 
                     <Text style={styles.inputTitle}>Nama Mural *</Text>

@@ -1,7 +1,8 @@
 import { MuralCoverThumbnail } from '@/components/mural-photo-gallery';
 import { database } from '@/config/firebaseConfig';
+import { useForegroundLocation } from '@/hooks/use-foreground-location';
+import { calculateDistanceMeters, formatDistance, parseCoordinateString } from '@/utils/geo';
 import FontAwesome6 from '@expo/vector-icons/FontAwesome6';
-import * as Location from 'expo-location';
 import { router } from 'expo-router';
 import { onValue, ref } from 'firebase/database';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -9,6 +10,7 @@ import {
     ActivityIndicator,
     Alert,
     Keyboard,
+    Linking,
     Platform,
     ScrollView,
     StyleSheet,
@@ -32,39 +34,14 @@ type MapMarker = {
     longitude: number;
 };
 
-type FilterMenu = 'category' | 'condition' | null;
+type FilterMenu = 'category' | 'condition' | 'radius' | null;
 type FilterOption = { value: string; label: string };
+type MapMarkerWithDistance = MapMarker & { distanceMeters: number | null };
 
 const asText = (value: unknown) =>
     typeof value === 'string' ? value : '';
 
 const normalize = (value: string) => value.trim().toLowerCase();
-
-const parseCoordinates = (value: unknown) => {
-    if (typeof value !== 'string') {
-        return null;
-    }
-
-    const parts = value.split(',');
-    if (parts.length !== 2 || parts.some(part => !part.trim())) {
-        return null;
-    }
-
-    const latitude = Number(parts[0]);
-    const longitude = Number(parts[1]);
-    if (
-        !Number.isFinite(latitude) ||
-        !Number.isFinite(longitude) ||
-        latitude < -90 ||
-        latitude > 90 ||
-        longitude < -180 ||
-        longitude > 180
-    ) {
-        return null;
-    }
-
-    return { latitude, longitude };
-};
 
 function getFilterOptions(
     markers: MapMarker[],
@@ -114,6 +91,13 @@ function FilterButton({
 
 export default function MapScreen() {
     const insets = useSafeAreaInsets();
+    const {
+        location: userLocation,
+        permissionGranted: locationPermissionGranted,
+        loading: locationLoading,
+        error: locationError,
+        requestLocation,
+    } = useForegroundLocation();
     const mapRef = useRef<MapView | null>(null);
     const initialFitDone = useRef(false);
     const [markers, setMarkers] = useState<MapMarker[]>([]);
@@ -125,9 +109,9 @@ export default function MapScreen() {
     const [searchFocused, setSearchFocused] = useState(false);
     const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
     const [selectedCondition, setSelectedCondition] = useState<string | null>(null);
+    const [selectedRadius, setSelectedRadius] = useState<number | null>(null);
     const [filterMenu, setFilterMenu] = useState<FilterMenu>(null);
     const [selectedMuralId, setSelectedMuralId] = useState<string | null>(null);
-    const [locationLoading, setLocationLoading] = useState(false);
 
     useEffect(() => {
         setLoading(true);
@@ -143,7 +127,7 @@ export default function MapScreen() {
                         }
 
                         const mural = value as Record<string, unknown>;
-                        const coordinates = parseCoordinates(mural.coordinates);
+                        const coordinates = parseCoordinateString(mural.coordinates);
                         if (!coordinates) {
                             return [];
                         }
@@ -175,6 +159,15 @@ export default function MapScreen() {
         return () => unsubscribe();
     }, [retryCount]);
 
+    const markersWithDistance = useMemo(
+        () => markers.map(marker => ({
+            ...marker,
+            distanceMeters: userLocation
+                ? calculateDistanceMeters(userLocation, marker)
+                : null,
+        })),
+        [markers, userLocation]
+    );
     const categoryOptions = useMemo(
         () => getFilterOptions(markers, 'category'),
         [markers]
@@ -183,26 +176,58 @@ export default function MapScreen() {
         () => getFilterOptions(markers, 'condition'),
         [markers]
     );
+    const radiusOptions: FilterOption[] = [
+        { value: 'all', label: 'Semua jarak' },
+        { value: '1', label: '1 km' },
+        { value: '5', label: '5 km' },
+        { value: '10', label: '10 km' },
+    ];
     const filteredMarkers = useMemo(
-        () => markers.filter(marker =>
+        () => markersWithDistance.filter(marker =>
             (!selectedCategory || normalize(marker.category) === selectedCategory) &&
-            (!selectedCondition || normalize(marker.condition) === selectedCondition)
+            (!selectedCondition || normalize(marker.condition) === selectedCondition) &&
+            (
+                selectedRadius === null ||
+                (
+                    marker.distanceMeters !== null &&
+                    marker.distanceMeters <= selectedRadius * 1000
+                )
+            )
         ),
-        [markers, selectedCategory, selectedCondition]
+        [markersWithDistance, selectedCategory, selectedCondition, selectedRadius]
     );
     const searchQuery = normalize(searchText);
     const matchingMarkers = useMemo(
-        () => filteredMarkers.filter(marker => normalize(marker.name).includes(searchQuery)),
+        () => searchQuery
+            ? filteredMarkers
+            .filter(marker => normalize(marker.name).includes(searchQuery))
+            .sort((first, second) => {
+                if (first.distanceMeters !== null && second.distanceMeters !== null) {
+                    return first.distanceMeters - second.distanceMeters;
+                }
+                return first.name.localeCompare(second.name);
+            })
+            : [],
         [filteredMarkers, searchQuery]
     );
     const visibleMarkers = searchQuery ? matchingMarkers : filteredMarkers;
     const selectedMarker = visibleMarkers.find(marker => marker.id === selectedMuralId) || null;
     const searchResults = searchQuery ? matchingMarkers.slice(0, 6) : [];
-    const hasActiveFilters = Boolean(searchQuery || selectedCategory || selectedCondition);
-    const activeOptions = filterMenu === 'category' ? categoryOptions : conditionOptions;
+    const hasActiveFilters = Boolean(
+        searchQuery || selectedCategory || selectedCondition || selectedRadius !== null
+    );
+    const activeOptions = filterMenu === 'category'
+        ? categoryOptions
+        : filterMenu === 'condition'
+            ? conditionOptions
+            : radiusOptions;
     const activeOptionValue = filterMenu === 'category'
         ? selectedCategory
-        : selectedCondition;
+        : filterMenu === 'condition'
+            ? selectedCondition
+            : selectedRadius === null
+                ? 'all'
+                : `${selectedRadius}`;
 
     const fitMapToMarkers = useCallback((targetMarkers: MapMarker[]) => {
         if (!mapRef.current || targetMarkers.length === 0) {
@@ -270,6 +295,7 @@ export default function MapScreen() {
         setSearchFocused(false);
         setSelectedCategory(null);
         setSelectedCondition(null);
+        setSelectedRadius(null);
         setFilterMenu(null);
         setSelectedMuralId(null);
         Keyboard.dismiss();
@@ -285,62 +311,15 @@ export default function MapScreen() {
     };
 
     const handleLocateUser = async () => {
-        try {
-            setLocationLoading(true);
-            const servicesEnabled = await Location.hasServicesEnabledAsync();
-            if (!servicesEnabled) {
-                if (Platform.OS === 'android') {
-                    try {
-                        await Location.enableNetworkProviderAsync();
-                    } catch {
-                        Alert.alert('Lokasi Nonaktif', 'Silakan aktifkan layanan lokasi perangkat.');
-                        return;
-                    }
-                } else {
-                    Alert.alert('Lokasi Nonaktif', 'Silakan aktifkan layanan lokasi perangkat.');
-                    return;
-                }
-            }
-
-            const { status } = await Location.requestForegroundPermissionsAsync();
-            if (status !== 'granted') {
-                Alert.alert(
-                    'Izin Lokasi Ditolak',
-                    'Izinkan akses lokasi saat aplikasi digunakan untuk menuju posisi Anda.'
-                );
-                return;
-            }
-
-            let currentLocation: Location.LocationObject | null = null;
-            try {
-                currentLocation = await Location.getCurrentPositionAsync({
-                    accuracy: Location.Accuracy.Balanced,
-                });
-            } catch (error) {
-                console.warn('Mencoba menggunakan lokasi terakhir:', error);
-                currentLocation = await Location.getLastKnownPositionAsync({});
-            }
-
-            if (!currentLocation) {
-                Alert.alert('Lokasi Tidak Tersedia', 'Pastikan GPS aktif lalu coba kembali.');
-                return;
-            }
-
+        const currentLocation = await requestLocation();
+        if (currentLocation) {
             setSelectedMuralId(null);
             mapRef.current?.animateToRegion({
-                latitude: currentLocation.coords.latitude,
-                longitude: currentLocation.coords.longitude,
+                latitude: currentLocation.latitude,
+                longitude: currentLocation.longitude,
                 latitudeDelta: 0.012,
                 longitudeDelta: 0.012,
             }, 500);
-        } catch (error) {
-            console.error('Gagal mendapatkan lokasi pengguna:', error);
-            Alert.alert(
-                'Gagal Mendapatkan Lokasi',
-                error instanceof Error ? error.message : 'Silakan coba kembali.'
-            );
-        } finally {
-            setLocationLoading(false);
         }
     };
 
@@ -349,6 +328,8 @@ export default function MapScreen() {
             setSelectedCategory(value);
         } else if (filterMenu === 'condition') {
             setSelectedCondition(value);
+        } else if (filterMenu === 'radius') {
+            setSelectedRadius(value === null || value === 'all' ? null : Number(value));
         }
         setFilterMenu(null);
     };
@@ -358,6 +339,27 @@ export default function MapScreen() {
             pathname: '/muraldetail',
             params: { id: muralId },
         });
+    };
+
+    const openDirections = async (marker: MapMarker) => {
+        const destination = `${marker.latitude},${marker.longitude}`;
+        const browserUrl = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(destination)}`;
+
+        if (Platform.OS === 'android') {
+            try {
+                await Linking.openURL(`google.navigation:q=${destination}`);
+                return;
+            } catch (error) {
+                console.warn('Google Maps app tidak tersedia, membuka URL Maps:', error);
+            }
+        }
+
+        try {
+            await Linking.openURL(browserUrl);
+        } catch (error) {
+            console.error('Gagal membuka navigasi Google Maps:', error);
+            Alert.alert('Navigasi Tidak Tersedia', 'Tidak dapat membuka Google Maps atau browser.');
+        }
     };
 
     return (
@@ -380,12 +382,14 @@ export default function MapScreen() {
                 zoomControlEnabled
                 toolbarEnabled={false}
                 showsMyLocationButton={false}
+                showsCompass
+                showsUserLocation={locationPermissionGranted}
             >
                 {visibleMarkers.map(marker => (
                     <Marker
                         key={marker.id}
                         coordinate={{ latitude: marker.latitude, longitude: marker.longitude }}
-                        pinColor={marker.id === selectedMuralId ? '#ef6b3b' : '#1768ac'}
+                        pinColor={marker.id === selectedMuralId ? '#9a3412' : '#d65a31'}
                         tracksViewChanges={false}
                         onPress={() => focusMarker(marker)}
                     />
@@ -406,6 +410,14 @@ export default function MapScreen() {
                             <Text style={styles.headingSubtitle}>Jelajahi mural di sekitar Indonesia</Text>
                         </View>
                         <Text style={styles.markerCount}>{visibleMarkers.length}</Text>
+                        <TouchableOpacity
+                            accessibilityRole="button"
+                            accessibilityLabel="Tambah mural"
+                            onPress={() => router.push('/(tabs)/forminputlocation')}
+                            style={styles.addHeaderButton}
+                        >
+                            <FontAwesome6 name="plus" size={16} iconStyle="solid" color="#fff" />
+                        </TouchableOpacity>
                     </View>
 
                     <View style={styles.searchBox}>
@@ -465,6 +477,15 @@ export default function MapScreen() {
                                 setFilterMenu(current => current === 'condition' ? null : 'condition');
                             }}
                         />
+                        <FilterButton
+                            label={selectedRadius === null ? 'Radius' : `${selectedRadius} km`}
+                            active={selectedRadius !== null}
+                            expanded={filterMenu === 'radius'}
+                            onPress={() => {
+                                setSearchFocused(false);
+                                setFilterMenu(current => current === 'radius' ? null : 'radius');
+                            }}
+                        />
                         <TouchableOpacity
                             accessibilityRole="button"
                             accessibilityLabel="Reset pencarian dan filter"
@@ -476,7 +497,25 @@ export default function MapScreen() {
                         </TouchableOpacity>
                     </View>
 
-                    {filterMenu ? (
+                    {filterMenu === 'radius' && !userLocation ? (
+                        <View style={styles.locationRequired}>
+                            <Text style={styles.locationRequiredText}>
+                                Aktifkan lokasi untuk jarak dan filter radius.
+                            </Text>
+                            <TouchableOpacity
+                                accessibilityRole="button"
+                                disabled={locationLoading}
+                                onPress={() => void handleLocateUser()}
+                                style={styles.locationRequiredButton}
+                            >
+                                {locationLoading ? (
+                                    <ActivityIndicator size="small" color="#1768ac" />
+                                ) : (
+                                    <Text style={styles.locationRequiredButtonText}>Aktifkan GPS</Text>
+                                )}
+                            </TouchableOpacity>
+                        </View>
+                    ) : filterMenu ? (
                         <ScrollView
                             horizontal
                             keyboardShouldPersistTaps="handled"
@@ -488,14 +527,18 @@ export default function MapScreen() {
                                 onPress={() => selectFilterOption(null)}
                                 style={[
                                     styles.optionChip,
-                                    !activeOptionValue && styles.optionChipActive,
+                                    (activeOptionValue === null || activeOptionValue === 'all') &&
+                                        styles.optionChipActive,
                                 ]}
                             >
                                 <Text style={[
                                     styles.optionText,
-                                    !activeOptionValue && styles.optionTextActive,
+                                    (activeOptionValue === null || activeOptionValue === 'all') &&
+                                        styles.optionTextActive,
                                 ]}>
-                                    Semua {filterMenu === 'category' ? 'kategori' : 'kondisi'}
+                                    {filterMenu === 'radius'
+                                        ? 'Semua jarak'
+                                        : `Semua ${filterMenu === 'category' ? 'kategori' : 'kondisi'}`}
                                 </Text>
                             </TouchableOpacity>
                             {activeOptions.map(option => (
@@ -523,6 +566,37 @@ export default function MapScreen() {
                         </ScrollView>
                     ) : null}
 
+                    {filterMenu !== 'radius' ? (
+                        <View style={styles.locationHint}>
+                            <FontAwesome6
+                                name="location-crosshairs"
+                                size={12}
+                                iconStyle="solid"
+                                color={userLocation ? '#1768ac' : '#718096'}
+                            />
+                            <Text numberOfLines={2} style={styles.locationHintText}>
+                                {userLocation
+                                    ? 'Titik biru menunjukkan posisi Anda; pin jingga menandai mural.'
+                                    : locationError || 'Aktifkan lokasi untuk melihat jarak dan memakai radius.'}
+                            </Text>
+                            {!userLocation ? (
+                                <TouchableOpacity
+                                    accessibilityRole="button"
+                                    accessibilityLabel="Perbarui lokasi pengguna"
+                                    disabled={locationLoading}
+                                    onPress={() => void handleLocateUser()}
+                                    style={styles.locationHintButton}
+                                >
+                                    {locationLoading ? (
+                                        <ActivityIndicator size="small" color="#1768ac" />
+                                    ) : (
+                                        <Text style={styles.locationHintButtonText}>Lokasi</Text>
+                                    )}
+                                </TouchableOpacity>
+                            ) : null}
+                        </View>
+                    ) : null}
+
                     {searchFocused && searchQuery ? (
                         <View style={styles.searchResults}>
                             {searchResults.length > 0 ? searchResults.map(marker => (
@@ -538,7 +612,11 @@ export default function MapScreen() {
                                     <View style={styles.searchResultText}>
                                         <Text numberOfLines={1} style={styles.searchResultName}>{marker.name}</Text>
                                         <Text numberOfLines={1} style={styles.searchResultMeta}>
-                                            {[marker.category, marker.address].filter(Boolean).join(' · ') || 'Mural'}
+                                            {[
+                                                marker.category,
+                                                marker.address,
+                                                formatDistance(marker.distanceMeters),
+                                            ].filter(Boolean).join(' · ') || 'Mural'}
                                         </Text>
                                     </View>
                                 </TouchableOpacity>
@@ -547,25 +625,26 @@ export default function MapScreen() {
                             )}
                         </View>
                     ) : null}
+                    {loading ? (
+                        <View style={styles.statusBanner}>
+                            <ActivityIndicator size="small" color="#1768ac" />
+                            <Text style={styles.statusText}>Memuat mural...</Text>
+                        </View>
+                    ) : loadError ? (
+                        <View style={styles.errorBanner}>
+                            <Text style={styles.errorText}>{loadError}</Text>
+                            <TouchableOpacity
+                                accessibilityRole="button"
+                                onPress={() => setRetryCount(count => count + 1)}
+                                style={styles.retryButton}
+                            >
+                                <Text style={styles.retryText}>Coba lagi</Text>
+                            </TouchableOpacity>
+                        </View>
+                    ) : null}
                 </View>
 
-                {loading ? (
-                    <View style={[styles.statusBanner, { top: insets.top + 178 }]}>
-                        <ActivityIndicator size="small" color="#1768ac" />
-                        <Text style={styles.statusText}>Memuat mural...</Text>
-                    </View>
-                ) : loadError ? (
-                    <View style={[styles.errorBanner, { top: insets.top + 178 }]}>
-                        <Text style={styles.errorText}>{loadError}</Text>
-                        <TouchableOpacity
-                            accessibilityRole="button"
-                            onPress={() => setRetryCount(count => count + 1)}
-                            style={styles.retryButton}
-                        >
-                            <Text style={styles.retryText}>Coba lagi</Text>
-                        </TouchableOpacity>
-                    </View>
-                ) : visibleMarkers.length === 0 ? (
+                {!loading && !loadError && visibleMarkers.length === 0 ? (
                     <View style={styles.emptyState}>
                         <FontAwesome6 name="map-location-dot" size={20} iconStyle="solid" color="#1768ac" />
                         <Text style={styles.emptyTitle}>
@@ -583,11 +662,11 @@ export default function MapScreen() {
 
                 <View style={[
                     styles.mapActions,
-                    { bottom: selectedMarker ? 158 : 20 + insets.bottom },
+                    { bottom: selectedMarker ? 164 : 18 + insets.bottom },
                 ]}>
                     <TouchableOpacity
                         accessibilityRole="button"
-                        accessibilityLabel="Kembali ke lokasi saya"
+                        accessibilityLabel="Perbarui dan pusatkan lokasi saya"
                         disabled={locationLoading}
                         onPress={() => void handleLocateUser()}
                         style={styles.mapActionButton}
@@ -612,20 +691,8 @@ export default function MapScreen() {
                     </TouchableOpacity>
                 </View>
 
-                <TouchableOpacity
-                    accessibilityRole="button"
-                    accessibilityLabel="Tambah mural"
-                    onPress={() => router.push('/(tabs)/forminputlocation')}
-                    style={[
-                        styles.addButton,
-                        { bottom: selectedMarker ? 158 : 20 + insets.bottom },
-                    ]}
-                >
-                    <FontAwesome6 name="plus" size={20} iconStyle="solid" color="#fff" />
-                </TouchableOpacity>
-
                 {selectedMarker ? (
-                    <View style={[styles.markerCard, { bottom: 12 + insets.bottom }]}>
+                    <View style={[styles.markerCard, { bottom: 10 + insets.bottom }]}>
                         <MuralCoverThumbnail
                             muralId={selectedMarker.id}
                             imageUrl={selectedMarker.imageUrl}
@@ -646,14 +713,28 @@ export default function MapScreen() {
                                     Seniman: {selectedMarker.artist}
                                 </Text>
                             ) : null}
-                            <TouchableOpacity
-                                accessibilityRole="button"
-                                onPress={() => openMuralDetail(selectedMarker.id)}
-                                style={styles.detailButton}
-                            >
-                                <Text style={styles.detailButtonText}>Lihat detail</Text>
-                                <FontAwesome6 name="arrow-up-right-from-square" size={11} iconStyle="solid" color="#1768ac" />
-                            </TouchableOpacity>
+                            {selectedMarker.distanceMeters !== null ? (
+                                <Text style={styles.markerDistance}>
+                                    Jarak: {formatDistance(selectedMarker.distanceMeters)}
+                                </Text>
+                            ) : null}
+                            <View style={styles.markerActions}>
+                                <TouchableOpacity
+                                    accessibilityRole="button"
+                                    onPress={() => openMuralDetail(selectedMarker.id)}
+                                    style={styles.detailButton}
+                                >
+                                    <Text style={styles.detailButtonText}>Detail</Text>
+                                </TouchableOpacity>
+                                <TouchableOpacity
+                                    accessibilityRole="button"
+                                    onPress={() => void openDirections(selectedMarker)}
+                                    style={styles.navigationButton}
+                                >
+                                    <FontAwesome6 name="turn-up" size={11} iconStyle="solid" color="#fff" />
+                                    <Text style={styles.navigationButtonText}>Navigasi</Text>
+                                </TouchableOpacity>
+                            </View>
                         </View>
                         <TouchableOpacity
                             accessibilityRole="button"
@@ -726,6 +807,15 @@ const styles = StyleSheet.create({
         textAlign: 'center',
         fontSize: 12,
         fontWeight: '700',
+    },
+    addHeaderButton: {
+        width: 34,
+        height: 34,
+        marginLeft: 8,
+        alignItems: 'center',
+        justifyContent: 'center',
+        borderRadius: 11,
+        backgroundColor: '#1768ac',
     },
     searchBox: {
         height: 44,
@@ -824,6 +914,56 @@ const styles = StyleSheet.create({
         color: '#1768ac',
         fontWeight: '700',
     },
+    locationRequired: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        paddingTop: 10,
+        gap: 8,
+    },
+    locationRequiredText: {
+        flex: 1,
+        color: '#718096',
+        fontSize: 12,
+    },
+    locationRequiredButton: {
+        minHeight: 32,
+        minWidth: 82,
+        alignItems: 'center',
+        justifyContent: 'center',
+        paddingHorizontal: 10,
+        borderRadius: 9,
+        backgroundColor: '#e8f2fb',
+    },
+    locationRequiredButtonText: {
+        color: '#1768ac',
+        fontSize: 12,
+        fontWeight: '700',
+    },
+    locationHint: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        marginTop: 8,
+        gap: 7,
+    },
+    locationHintText: {
+        flex: 1,
+        color: '#718096',
+        fontSize: 11,
+    },
+    locationHintButton: {
+        minWidth: 48,
+        minHeight: 28,
+        alignItems: 'center',
+        justifyContent: 'center',
+        borderRadius: 8,
+        backgroundColor: '#e8f2fb',
+    },
+    locationHintButtonText: {
+        color: '#1768ac',
+        fontSize: 11,
+        fontWeight: '700',
+    },
     searchResults: {
         maxHeight: 220,
         marginTop: 8,
@@ -867,10 +1007,9 @@ const styles = StyleSheet.create({
         fontSize: 12,
     },
     statusBanner: {
-        position: 'absolute',
-        left: 16,
         flexDirection: 'row',
         alignItems: 'center',
+        marginTop: 8,
         paddingHorizontal: 12,
         paddingVertical: 9,
         borderRadius: 10,
@@ -883,11 +1022,9 @@ const styles = StyleSheet.create({
         fontSize: 12,
     },
     errorBanner: {
-        position: 'absolute',
-        left: 12,
-        right: 12,
         flexDirection: 'row',
         alignItems: 'center',
+        marginTop: 8,
         padding: 10,
         borderRadius: 11,
         backgroundColor: '#fff1f0',
@@ -937,12 +1074,12 @@ const styles = StyleSheet.create({
     },
     mapActions: {
         position: 'absolute',
-        right: 14,
+        left: 14,
         gap: 9,
     },
     mapActionButton: {
-        width: 46,
-        height: 46,
+        width: 44,
+        height: 44,
         alignItems: 'center',
         justifyContent: 'center',
         borderRadius: 14,
@@ -953,26 +1090,11 @@ const styles = StyleSheet.create({
         shadowOpacity: 0.16,
         shadowRadius: 5,
     },
-    addButton: {
-        position: 'absolute',
-        left: 16,
-        width: 52,
-        height: 52,
-        alignItems: 'center',
-        justifyContent: 'center',
-        borderRadius: 18,
-        backgroundColor: '#1768ac',
-        elevation: 6,
-        shadowColor: '#102a43',
-        shadowOffset: { width: 0, height: 3 },
-        shadowOpacity: 0.2,
-        shadowRadius: 5,
-    },
     markerCard: {
         position: 'absolute',
         left: 12,
         right: 12,
-        minHeight: 126,
+        minHeight: 150,
         flexDirection: 'row',
         alignItems: 'center',
         padding: 11,
@@ -987,7 +1109,7 @@ const styles = StyleSheet.create({
     },
     markerThumbnail: {
         width: 82,
-        height: 96,
+        height: 112,
         borderRadius: 11,
         flexShrink: 0,
     },
@@ -1018,15 +1140,46 @@ const styles = StyleSheet.create({
         color: '#64748b',
         fontSize: 11,
     },
-    detailButton: {
-        alignSelf: 'flex-start',
+    markerDistance: {
+        marginTop: 3,
+        color: '#526579',
+        fontSize: 11,
+        fontWeight: '600',
+    },
+    markerActions: {
         flexDirection: 'row',
         alignItems: 'center',
-        marginTop: 5,
-        gap: 5,
+        marginTop: 6,
+        gap: 8,
+    },
+    detailButton: {
+        minHeight: 30,
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        paddingHorizontal: 11,
+        borderWidth: 1,
+        borderColor: '#c9dced',
+        borderRadius: 9,
+        backgroundColor: '#f5f9fd',
     },
     detailButtonText: {
         color: '#1768ac',
+        fontSize: 12,
+        fontWeight: '700',
+    },
+    navigationButton: {
+        minHeight: 30,
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        paddingHorizontal: 10,
+        borderRadius: 9,
+        backgroundColor: '#1768ac',
+        gap: 5,
+    },
+    navigationButtonText: {
+        color: '#fff',
         fontSize: 12,
         fontWeight: '700',
     },

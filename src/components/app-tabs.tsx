@@ -21,7 +21,7 @@ export default function AppTabs() {
       </NativeTabs.Trigger>
 
       <NativeTabs.Trigger name="lokasi">
-        <NativeTabs.Trigger.Label>Daftar Lokasi</NativeTabs.Trigger.Label>
+        <NativeTabs.Trigger.Label>List</NativeTabs.Trigger.Label>
         <NativeTabs.Trigger.Icon
           src={require('@/assets/images/tabIcons/bars-solid.png')}
           renderingMode="template"
@@ -29,7 +29,7 @@ export default function AppTabs() {
       </NativeTabs.Trigger>
 
       <NativeTabs.Trigger name="gmap">
-        <NativeTabs.Trigger.Label>Google Maps</NativeTabs.Trigger.Label>
+        <NativeTabs.Trigger.Label>Maps</NativeTabs.Trigger.Label>
         <NativeTabs.Trigger.Icon
           src={require('@/assets/images/tabIcons/map-location-dot-solid.png')}
           renderingMode="template"

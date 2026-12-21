@@ -8,9 +8,16 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { database as db } from '@/config/firebaseConfig';
 import { MuralCoverThumbnail } from '@/components/mural-photo-gallery';
+import { useForegroundLocation } from '@/hooks/use-foreground-location';
 import FontAwesome6 from '@expo/vector-icons/FontAwesome6';
 import { onValue, ref, update } from 'firebase/database';
 import { useRouter } from 'expo-router';
+import {
+    calculateDistanceMeters,
+    formatDistance,
+    parseCoordinateString,
+    type GeoPoint,
+} from '@/utils/geo';
 
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
@@ -23,11 +30,13 @@ type Mural = {
     condition: string;
     address: string;
     imageUrl: string;
+    coordinates: GeoPoint | null;
 };
 
 type MuralSection = {
-    data: Mural[];
+    data: MuralWithDistance[];
 };
+type MuralWithDistance = Mural & { distanceMeters: number | null };
 
 const normalizeFilterValue = (value: string) => value.trim().toLowerCase();
 
@@ -51,7 +60,15 @@ export default function LokasiScreen() {
     const [searchText, setSearchText] = useState('');
     const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
     const [selectedCondition, setSelectedCondition] = useState<string | null>(null);
+    const [selectedRadius, setSelectedRadius] = useState<number | null>(null);
+    const [sortNearest, setSortNearest] = useState(true);
     const router = useRouter();
+    const {
+        location: userLocation,
+        loading: locationLoading,
+        error: locationError,
+        requestLocation,
+    } = useForegroundLocation();
 
     useEffect(() => {
         const muralsRef = ref(db, 'murals/');
@@ -75,6 +92,7 @@ export default function LokasiScreen() {
                             condition: asText(mural.condition),
                             address: asText(mural.address),
                             imageUrl: asText(mural.imageUrl),
+                            coordinates: parseCoordinateString(mural.coordinates),
                         };
                     })
                     : [];
@@ -106,20 +124,63 @@ export default function LokasiScreen() {
         () => getFilterOptions(murals, 'condition'),
         [murals]
     );
+    const muralsWithDistances = useMemo(
+        (): MuralWithDistance[] => murals.map(mural => ({
+            ...mural,
+            distanceMeters: userLocation && mural.coordinates
+                ? calculateDistanceMeters(userLocation, mural.coordinates)
+                : null,
+        })),
+        [murals, userLocation]
+    );
     const filteredMurals = useMemo(() => {
         const query = normalizeFilterValue(searchText);
-        return murals.filter(mural =>
+        const results = muralsWithDistances.filter(mural =>
             mural.name.toLowerCase().includes(query)
             && (!selectedCategory || normalizeFilterValue(mural.category) === selectedCategory)
             && (!selectedCondition || normalizeFilterValue(mural.condition) === selectedCondition)
+            && (
+                selectedRadius === null ||
+                (
+                    mural.distanceMeters !== null &&
+                    mural.distanceMeters <= selectedRadius * 1000
+                )
+            )
         );
-    }, [murals, searchText, selectedCategory, selectedCondition]);
+        if (sortNearest && userLocation) {
+            results.sort((first, second) => {
+                if (first.distanceMeters === null) {
+                    return second.distanceMeters === null ? 0 : 1;
+                }
+                if (second.distanceMeters === null) {
+                    return -1;
+                }
+                return first.distanceMeters - second.distanceMeters;
+            });
+        }
+        return results;
+    }, [
+        muralsWithDistances,
+        searchText,
+        selectedCategory,
+        selectedCondition,
+        selectedRadius,
+        sortNearest,
+        userLocation,
+    ]);
     const sections: MuralSection[] = filteredMurals.length > 0
         ? [{ data: filteredMurals }]
         : [];
     const hasActiveFilters = Boolean(
-        searchText.trim() || selectedCategory || selectedCondition
+        searchText.trim() || selectedCategory || selectedCondition || selectedRadius !== null
     );
+
+    const handleRequestLocation = async () => {
+        const point = await requestLocation();
+        if (point) {
+            setSortNearest(true);
+        }
+    };
 
     const handleDelete = (id: string) => {
         Alert.alert('Hapus Mural', 'Apakah Anda yakin ingin menghapus mural ini?', [
@@ -208,6 +269,7 @@ export default function LokasiScreen() {
                             setSearchText('');
                             setSelectedCategory(null);
                             setSelectedCondition(null);
+                            setSelectedRadius(null);
                         }}
                         style={[
                             styles.resetButton,
@@ -330,9 +392,100 @@ export default function LokasiScreen() {
                     </View>
                 </View>
 
+                <View style={styles.proximityActions}>
+                    <TouchableOpacity
+                        accessibilityRole="button"
+                        accessibilityLabel="Perbarui lokasi untuk jarak mural"
+                        disabled={locationLoading}
+                        onPress={() => void handleRequestLocation()}
+                        style={styles.locationButton}
+                    >
+                        {locationLoading ? (
+                            <ActivityIndicator size="small" color="#1768ac" />
+                        ) : (
+                            <FontAwesome6
+                                name="location-crosshairs"
+                                size={14}
+                                iconStyle="solid"
+                                color="#1768ac"
+                            />
+                        )}
+                        <ThemedText style={styles.locationButtonText}>
+                            {userLocation ? 'Perbarui lokasi' : 'Gunakan lokasi'}
+                        </ThemedText>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: sortNearest }}
+                        disabled={!userLocation}
+                        onPress={() => setSortNearest(value => !value)}
+                        style={[
+                            styles.sortButton,
+                            sortNearest && styles.sortButtonSelected,
+                            !userLocation && styles.disabledControl,
+                        ]}
+                    >
+                        <FontAwesome6
+                            name="sort"
+                            size={14}
+                            iconStyle="solid"
+                            color={sortNearest && userLocation ? '#fff' : '#526579'}
+                        />
+                        <ThemedText
+                            style={[
+                                styles.sortButtonText,
+                                sortNearest && userLocation && styles.sortButtonTextSelected,
+                            ]}
+                        >
+                            Terdekat
+                        </ThemedText>
+                    </TouchableOpacity>
+                </View>
+
+                <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={styles.radiusRow}
+                >
+                    {[null, 1, 5, 10].map(radius => {
+                        const selected = selectedRadius === radius;
+                        const disabled = radius !== null && !userLocation;
+                        return (
+                            <TouchableOpacity
+                                key={radius === null ? 'all' : radius}
+                                accessibilityRole="button"
+                                accessibilityState={{ selected, disabled }}
+                                disabled={disabled}
+                                onPress={() => setSelectedRadius(radius)}
+                                style={[
+                                    styles.radiusChip,
+                                    selected && styles.radiusChipSelected,
+                                    disabled && styles.disabledControl,
+                                ]}
+                            >
+                                <ThemedText
+                                    style={[
+                                        styles.radiusChipText,
+                                        selected && styles.radiusChipTextSelected,
+                                    ]}
+                                >
+                                    {radius === null ? 'Semua jarak' : `${radius} km`}
+                                </ThemedText>
+                            </TouchableOpacity>
+                        );
+                    })}
+                </ScrollView>
+
+                {!userLocation ? (
+                    <ThemedText style={styles.locationNotice}>
+                        {locationError || 'Jarak, urutan terdekat, dan filter radius memerlukan lokasi GPS.'}
+                    </ThemedText>
+                ) : null}
+
                 <View style={styles.filterActions}>
                     <ThemedText style={styles.resultCount}>
                         {filteredMurals.length} mural
+                        {sortNearest && userLocation ? ' · Terdekat' : ''}
                     </ThemedText>
                 </View>
             </View>
@@ -374,6 +527,11 @@ export default function LokasiScreen() {
                                     <ThemedText style={styles.itemData}>
                                         Alamat: {item.address || '-'}
                                     </ThemedText>
+                                    {item.distanceMeters !== null ? (
+                                        <ThemedText style={styles.itemDistance}>
+                                            Jarak: {formatDistance(item.distanceMeters)}
+                                        </ThemedText>
+                                    ) : null}
                                     <ThemedText style={styles.detailLink}>
                                         Lihat detail
                                     </ThemedText>
@@ -518,6 +676,88 @@ const styles = StyleSheet.create({
         color: '#fff',
         fontWeight: '600',
     },
+    proximityActions: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 8,
+        marginTop: 9,
+    },
+    locationButton: {
+        minHeight: 34,
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        paddingHorizontal: 10,
+        borderWidth: 1,
+        borderColor: '#c9dced',
+        borderRadius: 9,
+        backgroundColor: '#f5f9fd',
+        gap: 6,
+    },
+    locationButtonText: {
+        color: '#1768ac',
+        fontSize: 12,
+        fontWeight: '600',
+    },
+    sortButton: {
+        minHeight: 34,
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        paddingHorizontal: 10,
+        borderWidth: 1,
+        borderColor: '#cbd5e1',
+        borderRadius: 9,
+        backgroundColor: '#fff',
+        gap: 6,
+    },
+    sortButtonSelected: {
+        borderColor: '#1768ac',
+        backgroundColor: '#1768ac',
+    },
+    sortButtonText: {
+        color: '#526579',
+        fontSize: 12,
+        fontWeight: '600',
+    },
+    sortButtonTextSelected: {
+        color: '#fff',
+    },
+    radiusRow: {
+        alignItems: 'center',
+        gap: 6,
+        paddingTop: 8,
+    },
+    radiusChip: {
+        minHeight: 30,
+        justifyContent: 'center',
+        paddingHorizontal: 10,
+        borderWidth: 1,
+        borderColor: '#aebbd0',
+        borderRadius: 15,
+        backgroundColor: '#fff',
+    },
+    radiusChipSelected: {
+        borderColor: '#0275d8',
+        backgroundColor: '#0275d8',
+    },
+    radiusChipText: {
+        color: '#263445',
+        fontSize: 12,
+    },
+    radiusChipTextSelected: {
+        color: '#fff',
+        fontWeight: '600',
+    },
+    disabledControl: {
+        opacity: 0.45,
+    },
+    locationNotice: {
+        marginTop: 6,
+        color: '#68778a',
+        fontSize: 11,
+        lineHeight: 15,
+    },
     filterActions: {
         minHeight: 18,
         flexDirection: 'row',
@@ -564,6 +804,12 @@ const styles = StyleSheet.create({
     itemData: {
         fontSize: 14,
         color: '#000'
+    },
+    itemDistance: {
+        marginTop: 2,
+        fontSize: 13,
+        fontWeight: '700',
+        color: '#1768ac',
     },
     detailLink: {
         marginTop: 5,
