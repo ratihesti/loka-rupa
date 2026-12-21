@@ -6,8 +6,9 @@ import {
 } from 'react-native';
 
 import { database as db } from '@/config/firebaseConfig';
+import { MuralCoverThumbnail } from '@/components/mural-photo-gallery';
 import FontAwesome6 from '@expo/vector-icons/FontAwesome6';
-import { onValue, ref, remove } from 'firebase/database';
+import { onValue, ref, update } from 'firebase/database';
 import { useRouter } from 'expo-router';
 
 import { ThemedText } from '@/components/themed-text';
@@ -20,6 +21,7 @@ type Mural = {
     category: string;
     condition: string;
     address: string;
+    imageUrl: string;
 };
 
 type MuralSection = {
@@ -55,6 +57,7 @@ export default function LokasiScreen() {
                             category: asText(mural.category),
                             condition: asText(mural.condition),
                             address: asText(mural.address),
+                            imageUrl: asText(mural.imageUrl),
                         };
                     })
                     : [];
@@ -90,7 +93,12 @@ export default function LokasiScreen() {
                 style: 'destructive',
                 onPress: async () => {
                     try {
-                        await remove(ref(db, `murals/${id}`));
+                        await update(ref(db), {
+                            [`murals/${id}`]: null,
+                            [`photos/${id}`]: null,
+                            [`photoData/${id}`]: null,
+                            [`photoCovers/${id}`]: null,
+                        });
                     } catch (error) {
                         console.error('Gagal menghapus mural:', error);
                         Alert.alert('Error', 'Gagal menghapus data mural.');
@@ -139,6 +147,11 @@ export default function LokasiScreen() {
                     renderItem={({ item }) => (
                         <View style={styles.viewItem}>
                             <View style={styles.item}>
+                                <MuralCoverThumbnail
+                                    muralId={item.id}
+                                    imageUrl={item.imageUrl}
+                                    style={styles.thumbnail}
+                                />
                                 <TouchableOpacity
                                     accessibilityRole="button"
                                     accessibilityLabel={`Lihat detail mural ${item.name}`}
@@ -244,6 +257,11 @@ const styles = StyleSheet.create({
     itemContent: {
         flex: 1,
         marginRight: 10
+    },
+    thumbnail: {
+        width: 76,
+        height: 76,
+        marginRight: 12,
     },
     itemName: {
         fontSize: 18,

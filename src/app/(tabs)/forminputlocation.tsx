@@ -1,9 +1,11 @@
 
 import { database } from '@/config/firebaseConfig';
+import { MuralPhotoDraftPicker } from '@/components/mural-photo-draft';
+import { useMuralPhotoDraft } from '@/hooks/use-mural-photo-draft';
 import * as Location from 'expo-location';
 import { Stack } from 'expo-router';
 import { push, ref } from 'firebase/database';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
     ActivityIndicator,
     Alert,
@@ -13,6 +15,7 @@ import {
     StyleSheet,
     Text,
     TextInput,
+    TouchableOpacity,
     View,
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
@@ -28,6 +31,14 @@ const App = () => {
     const [condition, setCondition] = useState('');
     const [loading, setLoading] = useState(false);
     const [saving, setSaving] = useState(false);
+    const [pendingMuralId, setPendingMuralId] = useState<string | null>(null);
+    const photoDraft = useMuralPhotoDraft();
+
+    useEffect(() => {
+        if (pendingMuralId && photoDraft.photos.length === 0) {
+            setPendingMuralId(null);
+        }
+    }, [pendingMuralId, photoDraft.photos.length]);
 
     // Mengambil koordinat GPS
     const getCoordinates = async () => {
@@ -115,6 +126,11 @@ const App = () => {
 
     // Menyimpan data mural
     const saveMural = async () => {
+        if (pendingMuralId) {
+            await retryPendingPhotos();
+            return;
+        }
+
         if (
             !name.trim() ||
             !artist.trim() ||
@@ -148,11 +164,6 @@ const App = () => {
                 createdAt: new Date().toISOString(),
             });
 
-            Alert.alert(
-                'Data Tersimpan',
-                `Mural ${name} berhasil ditambahkan.`
-            );
-
             console.log('Data mural tersimpan:', newMuralRef.key);
 
             setName('');
@@ -164,11 +175,72 @@ const App = () => {
             setAccuracy('');
             setCondition('');
 
+            if (!newMuralRef.key || photoDraft.photos.length === 0) {
+                Alert.alert('Data Tersimpan', `Mural ${name} berhasil ditambahkan.`);
+                return;
+            }
+
+            setPendingMuralId(newMuralRef.key);
+            try {
+                const result = await photoDraft.savePhotos(newMuralRef.key);
+                if (result.failed.length === 0) {
+                    setPendingMuralId(null);
+                }
+                const messages = [`Mural ${name} berhasil ditambahkan.`];
+                if (result.savedIds.length > 0) {
+                    messages.push(`${result.savedIds.length} foto berhasil disimpan.`);
+                }
+                if (result.oversizedNames.length > 0) {
+                    messages.push(
+                        `${result.oversizedNames.length} foto dilewati karena tetap melebihi 250 KiB setelah kompresi.`
+                    );
+                }
+                if (result.failed.length > 0) {
+                    messages.push(
+                        `Gagal menyimpan ${result.failed.length} foto. Foto tetap tersedia di layar ini untuk dicoba kembali.`
+                    );
+                }
+                Alert.alert('Data mural tersimpan', messages.join('\n\n'));
+            } catch (error) {
+                console.error('Mural tersimpan, tetapi foto gagal disimpan:', error);
+                Alert.alert(
+                    'Mural tersimpan',
+                    'Data mural berhasil dibuat, tetapi foto gagal disimpan. Coba simpan foto kembali.'
+                );
+            }
         } catch (error) {
             console.error('Error menyimpan mural:', error);
             Alert.alert('Error', 'Gagal menyimpan data mural.');
         } finally {
             setSaving(false);
+        }
+    };
+
+    const retryPendingPhotos = async () => {
+        if (!pendingMuralId || photoDraft.photos.length === 0 || photoDraft.isSaving) {
+            return;
+        }
+
+        try {
+            const result = await photoDraft.savePhotos(pendingMuralId);
+            if (result.failed.length === 0) {
+                setPendingMuralId(null);
+            }
+            const messages = [`Berhasil menyimpan ${result.savedIds.length} foto.`];
+            if (result.oversizedNames.length > 0) {
+                messages.push(
+                    `${result.oversizedNames.length} foto dilewati karena tetap melebihi 250 KiB setelah kompresi.`
+                );
+            }
+            if (result.failed.length > 0) {
+                messages.push(
+                    `${result.failed.length} foto masih gagal dan dapat dicoba lagi.`
+                );
+            }
+            Alert.alert('Hasil penyimpanan foto', messages.join('\n\n'));
+        } catch (error) {
+            console.error('Gagal mengulangi penyimpanan foto mural:', error);
+            Alert.alert('Error', 'Gagal menyimpan foto. Silakan coba lagi.');
         }
     };
 
@@ -274,22 +346,44 @@ const App = () => {
                         Foto Mural
                     </Text>
 
-                    <View style={styles.photoPlaceholder}>
-                        <Text style={styles.photoText}>
-                            Foto mural akan ditambahkan nanti.
-                        </Text>
-                        <Text style={styles.photoSubtext}>
-                            Fitur unggah foto belum diaktifkan.
-                        </Text>
+                    <View style={styles.photoSection}>
+                        <MuralPhotoDraftPicker
+                            draft={photoDraft}
+                            defaultCoverIfNew
+                        />
+                        {pendingMuralId && (
+                            <View style={styles.pendingUpload}>
+                                <Text style={styles.pendingText}>
+                                    Data mural sudah tersimpan. Foto yang gagal dapat dicoba kembali.
+                                </Text>
+                                <TouchableOpacity
+                                    accessibilityRole="button"
+                                    disabled={photoDraft.isSaving || photoDraft.photos.length === 0}
+                                    onPress={retryPendingPhotos}
+                                    style={[
+                                        styles.retryButton,
+                                        (photoDraft.isSaving || photoDraft.photos.length === 0) &&
+                                            styles.disabledButton,
+                                    ]}
+                                >
+                                    {photoDraft.isSaving ? (
+                                        <ActivityIndicator color="#fff" />
+                                    ) : (
+                                        <Text style={styles.retryButtonText}>Coba Simpan Foto Lagi</Text>
+                                    )}
+                                </TouchableOpacity>
+                            </View>
+                        )}
                     </View>
 
                     <View style={styles.button}>
-                        {saving ? (
+                        {saving || photoDraft.isSaving ? (
                             <ActivityIndicator size="small" color="#007AFF" />
                         ) : (
                             <Button
-                                title="Simpan Data Mural"
+                                title={pendingMuralId ? 'Foto Menunggu Disimpan' : 'Simpan Data Mural'}
                                 onPress={saveMural}
+                                disabled={Boolean(pendingMuralId)}
                             />
                         )}
                     </View>
@@ -336,24 +430,37 @@ const styles = StyleSheet.create({
     button: {
         margin: 12,
     },
-    photoPlaceholder: {
+    photoSection: {
+        marginHorizontal: 12,
+        marginTop: 12,
+    },
+    pendingUpload: {
         margin: 12,
-        padding: 25,
+        padding: 14,
         borderWidth: 1,
-        borderStyle: 'dashed',
-        borderColor: '#aaaaaa',
+        borderColor: '#d1d5db',
         borderRadius: 8,
-        alignItems: 'center',
         backgroundColor: '#f7f7f7',
     },
-    photoText: {
+    pendingText: {
+        color: '#374151',
         fontSize: 14,
+    },
+    retryButton: {
+        minHeight: 44,
+        marginTop: 12,
+        paddingHorizontal: 14,
+        borderRadius: 8,
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: '#0275d8',
+    },
+    retryButtonText: {
+        color: '#fff',
         fontWeight: '600',
     },
-    photoSubtext: {
-        fontSize: 12,
-        color: '#777777',
-        marginTop: 5,
+    disabledButton: {
+        opacity: 0.6,
     },
 });
 

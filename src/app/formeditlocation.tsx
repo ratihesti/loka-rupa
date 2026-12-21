@@ -1,4 +1,12 @@
 import { database } from '@/config/firebaseConfig';
+import { MuralPhotoDraftPicker } from '@/components/mural-photo-draft';
+import {
+    MuralPhotoCover,
+    MuralPhotoGallery,
+    useMuralPhotoCollection,
+} from '@/components/mural-photo-gallery';
+import { useMuralPhotoDraft } from '@/hooks/use-mural-photo-draft';
+import { setMuralCover } from '@/utils/muralPhotos';
 import * as Location from 'expo-location';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { get, ref, update } from 'firebase/database';
@@ -24,6 +32,8 @@ const FormEditMural = () => {
     const router = useRouter();
     const params = useLocalSearchParams();
     const muralId = Array.isArray(params.id) ? params.id[0] : params.id;
+    const photoDraft = useMuralPhotoDraft();
+    const photoCollection = useMuralPhotoCollection(muralId || '');
 
     const [loading, setLoading] = useState(true);
     const [locationLoading, setLocationLoading] = useState(false);
@@ -38,6 +48,7 @@ const FormEditMural = () => {
     const [accuracy, setAccuracy] = useState('');
     const [condition, setCondition] = useState('');
     const [imageUrl, setImageUrl] = useState('');
+    const [selectedExistingCoverId, setSelectedExistingCoverId] = useState<string>();
 
     useEffect(() => {
         let isMounted = true;
@@ -180,6 +191,7 @@ const FormEditMural = () => {
             return;
         }
 
+        let muralSaved = false;
         try {
             setSaving(true);
             await update(ref(database, `murals/${muralId}`), {
@@ -191,15 +203,39 @@ const FormEditMural = () => {
                 coordinates: coordinates.trim(),
                 accuracy: accuracy.trim(),
                 condition: condition.trim(),
-                imageUrl: imageUrl.trim(),
             });
+            muralSaved = true;
 
-            Alert.alert('Berhasil', 'Data mural berhasil diperbarui.', [
+            if (selectedExistingCoverId && !photoDraft.coverPhotoId) {
+                await setMuralCover(muralId, selectedExistingCoverId);
+            }
+
+            const photoResult = photoDraft.photos.length > 0
+                ? await photoDraft.savePhotos(muralId, photoDraft.coverPhotoId)
+                : null;
+
+            if (photoResult?.failed.length) {
+                Alert.alert(
+                    'Data mural diperbarui',
+                    `Gagal menyimpan ${photoResult.failed.length} foto. Foto tetap tersedia di halaman ini untuk dicoba kembali.`
+                );
+                return;
+            }
+
+            const message = photoResult?.oversizedNames.length
+                ? `Data mural diperbarui. ${photoResult.oversizedNames.length} foto dilewati karena tetap melebihi 250 KiB setelah kompresi.`
+                : 'Data mural berhasil diperbarui.';
+            Alert.alert('Berhasil', message, [
                 { text: 'OK', onPress: () => router.back() },
             ]);
         } catch (error) {
             console.error('Gagal memperbarui data mural:', error);
-            Alert.alert('Error', 'Gagal memperbarui data mural.');
+            Alert.alert(
+                muralSaved ? 'Data mural diperbarui' : 'Error',
+                muralSaved
+                    ? 'Data mural berhasil diperbarui, tetapi foto atau foto utama gagal disimpan. Silakan coba kembali.'
+                    : 'Gagal memperbarui data mural.'
+            );
         } finally {
             setSaving(false);
         }
@@ -306,17 +342,30 @@ const FormEditMural = () => {
                         />
 
                         <Text style={styles.sectionTitle}>Foto Mural</Text>
-                        <Text style={styles.inputTitle}>URL Foto</Text>
-                        <TextInput
-                            style={styles.input}
-                            placeholder="URL foto (opsional)"
-                            value={imageUrl}
-                            onChangeText={setImageUrl}
-                            autoCapitalize="none"
+                        <MuralPhotoCover
+                            collection={photoCollection}
+                            imageUrl={imageUrl}
                         />
+                        <Text style={styles.inputTitle}>Foto yang sudah tersimpan</Text>
+                        <MuralPhotoGallery
+                            collection={photoCollection}
+                            selectedCoverId={selectedExistingCoverId}
+                            onSelectCover={photoId => {
+                                setSelectedExistingCoverId(photoId);
+                                photoDraft.setCoverPhotoId(null);
+                            }}
+                        />
+                        <Text style={styles.inputTitle}>Tambahkan foto baru</Text>
+                        <View style={styles.photoSection}>
+                            <MuralPhotoDraftPicker
+                                draft={photoDraft}
+                                showCoverSelection
+                                onCoverChange={() => setSelectedExistingCoverId(undefined)}
+                            />
+                        </View>
 
                         <View style={styles.button}>
-                            {saving ? (
+                            {saving || photoDraft.isSaving ? (
                                 <ActivityIndicator size="small" color="#007AFF" />
                             ) : (
                                 <Button
@@ -375,6 +424,10 @@ const styles = StyleSheet.create({
     },
     button: {
         margin: 12,
+    },
+    photoSection: {
+        marginHorizontal: 12,
+        marginTop: 10,
     },
 });
 
