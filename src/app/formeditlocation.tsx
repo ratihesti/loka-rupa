@@ -11,7 +11,7 @@ import { useMuralPhotoDraft } from '@/hooks/use-mural-photo-draft';
 import { AppButton } from '@/components/ui/app-button';
 import { Palette } from '@/constants/theme';
 import { setMuralCover } from '@/utils/muralPhotos';
-import { reverseGeocodeCity } from '@/utils/cityGeocoding';
+import { reverseGeocodeProvince } from '@/utils/cityGeocoding';
 import { parseCoordinateString } from '@/utils/geo';
 import * as Location from 'expo-location';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
@@ -205,27 +205,25 @@ const FormEditMural = () => {
         try {
             setSaving(true);
             const coordinatesChanged = coordinates.trim() !== originalCoordinates.trim();
-            let cityFields: Record<string, string | null> = {};
+            let provinceFields: Record<string, string | null> = {};
             if (coordinatesChanged) {
-                let city = null;
+                let province: Awaited<ReturnType<typeof reverseGeocodeProvince>> = null;
                 const point = parseCoordinateString(coordinates.trim());
                 if (point && Platform.OS !== 'web') {
                     try {
                         const permission = await Location.getForegroundPermissionsAsync();
                         if (permission.granted) {
-                            city = await reverseGeocodeCity(point);
+                            province = await reverseGeocodeProvince(point);
                         }
                     } catch (error) {
-                        console.warn('Gagal memperbarui metadata kota mural:', error);
+                        console.warn('Gagal memperbarui metadata provinsi mural:', error);
                     }
                 }
-                cityFields = city
-                    ? { ...city, cityGeocodingStatus: 'resolved' }
+                provinceFields = province
+                    ? { ...province, provinceGeocodingStatus: 'resolved' }
                     : {
-                        cityName: null,
-                        cityRegion: null,
-                        cityKey: null,
-                        cityGeocodingStatus: null,
+                        province: null,
+                        provinceGeocodingStatus: null,
                     };
             }
             await update(ref(database, `murals/${muralId}`), {
@@ -236,7 +234,7 @@ const FormEditMural = () => {
                 coordinates: coordinates.trim(),
                 accuracy: accuracy.trim(),
                 condition: condition.trim(),
-                ...cityFields,
+                ...provinceFields,
             });
             muralSaved = true;
 

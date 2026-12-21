@@ -6,7 +6,7 @@ import { useAuth } from '@/contexts/auth-context';
 import { useMuralPhotoDraft } from '@/hooks/use-mural-photo-draft';
 import { AppButton } from '@/components/ui/app-button';
 import { Palette } from '@/constants/theme';
-import { reverseGeocodeCity } from '@/utils/cityGeocoding';
+import { reverseGeocodeProvince } from '@/utils/cityGeocoding';
 import { parseCoordinateString } from '@/utils/geo';
 import * as Location from 'expo-location';
 import { Stack } from 'expo-router';
@@ -157,8 +157,8 @@ const App = () => {
         try {
             setSaving(true);
 
-            let cityMetadata: Awaited<ReturnType<typeof reverseGeocodeCity>> = null;
-            let cityGeocodingStatus: string | undefined;
+            let provinceMetadata: Awaited<ReturnType<typeof reverseGeocodeProvince>> = null;
+            let provinceGeocodingStatus: string | undefined;
             const muralCoordinates = parseCoordinateString(coordinates.trim());
             if (muralCoordinates && Platform.OS !== 'web') {
                 try {
@@ -167,13 +167,13 @@ const App = () => {
                         permission = await Location.requestForegroundPermissionsAsync();
                     }
                     if (permission.granted) {
-                        cityMetadata = await reverseGeocodeCity(muralCoordinates);
-                        if (!cityMetadata) {
-                            cityGeocodingStatus = 'unavailable';
+                        provinceMetadata = await reverseGeocodeProvince(muralCoordinates);
+                        if (!provinceMetadata) {
+                            provinceGeocodingStatus = 'unavailable';
                         }
                     }
                 } catch (error) {
-                    console.warn('Gagal memperoleh kota mural baru:', error);
+                    console.warn('Gagal memperoleh provinsi mural baru:', error);
                 }
             }
 
@@ -191,8 +191,8 @@ const App = () => {
                 createdAt: new Date().toISOString(),
                 createdBy: user.uid,
                 uploaderName: user.displayName?.trim() || user.email || 'Pengguna',
-                ...(cityMetadata || {}),
-                ...(cityGeocodingStatus ? { cityGeocodingStatus } : {}),
+                ...(provinceMetadata || {}),
+                ...(provinceGeocodingStatus ? { provinceGeocodingStatus } : {}),
             });
 
             console.log('Data mural tersimpan:', newMuralRef.key);

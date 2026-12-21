@@ -5,7 +5,7 @@ import { useAuth } from '@/contexts/auth-context';
 import { useBookmarks } from '@/contexts/bookmark-context';
 import { Fonts, MaxContentWidth, Palette } from '@/constants/theme';
 import { getMuralIdsWithPhotos } from '@/utils/muralPhotos';
-import { reverseGeocodeCity } from '@/utils/cityGeocoding';
+import { normalizeProvinceName, reverseGeocodeProvince } from '@/utils/cityGeocoding';
 import { parseCoordinateString } from '@/utils/geo';
 import FontAwesome6 from '@expo/vector-icons/FontAwesome6';
 import { useFocusEffect, useRouter } from 'expo-router';
@@ -31,10 +31,8 @@ type Mural = {
     imageUrl: string;
     createdAt: string;
     coordinates: string;
-    cityName: string;
-    cityRegion: string;
-    cityKey: string;
-    cityGeocodingStatus: string;
+    province: string;
+    provinceGeocodingStatus: string;
 };
 
 type ConditionStat = {
@@ -75,15 +73,17 @@ export default function HomeScreen() {
     const [loadError, setLoadError] = useState('');
     const [retryCount, setRetryCount] = useState(0);
     const [focusRefresh, setFocusRefresh] = useState(0);
+    const [isHomeFocused, setIsHomeFocused] = useState(false);
     const [featuredMuralId, setFeaturedMuralId] = useState<string | null>(null);
     const [featuredLoading, setFeaturedLoading] = useState(false);
     const [featuredError, setFeaturedError] = useState('');
-    const lastBackfillFocus = useRef<number | null>(null);
-    const processedCityIds = useRef(new Set<string>());
+    const processedProvinceIds = useRef(new Set<string>());
 
     useFocusEffect(
         useCallback(() => {
+            setIsHomeFocused(true);
             setFocusRefresh(version => version + 1);
+            return () => setIsHomeFocused(false);
         }, [])
     );
 
@@ -108,10 +108,8 @@ export default function HomeScreen() {
                             imageUrl: asText(mural.imageUrl),
                             createdAt: asText(mural.createdAt),
                             coordinates: asText(mural.coordinates),
-                            cityName: asText(mural.cityName),
-                            cityRegion: asText(mural.cityRegion),
-                            cityKey: asText(mural.cityKey),
-                            cityGeocodingStatus: asText(mural.cityGeocodingStatus),
+                            province: normalizeProvinceName(mural.province),
+                            provinceGeocodingStatus: asText(mural.provinceGeocodingStatus),
                         }];
                     })
                     : [];
@@ -133,15 +131,14 @@ export default function HomeScreen() {
         if (
             loading
             || loadError
+            || !isHomeFocused
             || Platform.OS === 'web'
-            || lastBackfillFocus.current === focusRefresh
         ) {
             return;
         }
-        lastBackfillFocus.current = focusRefresh;
 
         let isActive = true;
-        const backfillCityMetadata = async () => {
+        const backfillProvinceMetadata = async () => {
             try {
                 const permission = await Location.getForegroundPermissionsAsync();
                 if (!isActive || !permission.granted) {
@@ -149,46 +146,48 @@ export default function HomeScreen() {
                 }
 
                 const pending = murals.filter(mural =>
-                    !mural.cityKey
-                    && mural.cityGeocodingStatus !== 'unavailable'
-                    && !processedCityIds.current.has(mural.id)
+                    !mural.province
+                    && mural.provinceGeocodingStatus !== 'unavailable'
+                    && !processedProvinceIds.current.has(mural.id)
                     && parseCoordinateString(mural.coordinates)
-                ).slice(0, 3);
+                );
 
-                for (const mural of pending) {
+                for (let index = 0; index < pending.length; index += 1) {
                     if (!isActive) {
                         return;
                     }
-                    processedCityIds.current.add(mural.id);
+                    const mural = pending[index];
+                    processedProvinceIds.current.add(mural.id);
                     try {
                         const coordinates = parseCoordinateString(mural.coordinates);
                         if (!coordinates) {
                             continue;
                         }
-                        const city = await reverseGeocodeCity(coordinates);
+                        const province = await reverseGeocodeProvince(coordinates);
                         if (!isActive) {
                             return;
                         }
-                        await update(ref(database, `murals/${mural.id}`), city
-                            ? { ...city, cityGeocodingStatus: 'resolved' }
-                            : { cityGeocodingStatus: 'unavailable' });
-                        if (pending.indexOf(mural) < pending.length - 1) {
+                        await update(ref(database, `murals/${mural.id}`), province
+                            ? { ...province, provinceGeocodingStatus: 'resolved' }
+                            : { provinceGeocodingStatus: 'unavailable' });
+                    } catch (error) {
+                        console.warn(`Gagal memperoleh provinsi mural ${mural.id}:`, error);
+                    } finally {
+                        if (isActive && index < pending.length - 1) {
                             await new Promise(resolve => setTimeout(resolve, 1100));
                         }
-                    } catch (error) {
-                        console.warn(`Gagal memperoleh kota mural ${mural.id}:`, error);
                     }
                 }
             } catch (error) {
-                console.warn('Gagal memeriksa izin untuk melengkapi metadata kota:', error);
+                console.warn('Gagal memeriksa izin untuk melengkapi metadata provinsi:', error);
             }
         };
 
-        void backfillCityMetadata();
+        void backfillProvinceMetadata();
         return () => {
             isActive = false;
         };
-    }, [focusRefresh, loadError, loading]);
+    }, [focusRefresh, isHomeFocused, loadError, loading]);
 
     const sortedMurals = useMemo(
         () => [...murals].sort((first, second) => {
@@ -200,25 +199,24 @@ export default function HomeScreen() {
     );
     const recentMurals = useMemo(() => sortedMurals.slice(0, 4), [sortedMurals]);
     const conditionStats = useMemo(() => getConditionStats(murals), [murals]);
-    const cityStats = useMemo(() => {
-        const cities = new Map<string, { key: string; name: string; region: string; count: number }>();
+    const provinceStats = useMemo(() => {
+        const provinces = new Map<string, { name: string; count: number }>();
         murals.forEach(mural => {
-            if (!mural.cityKey || !mural.cityName) {
+            if (!mural.province) {
                 return;
             }
-            const city = cities.get(mural.cityKey);
-            if (city) {
-                city.count += 1;
+            const provinceKey = normalizeProvinceName(mural.province);
+            const province = provinces.get(provinceKey);
+            if (province) {
+                province.count += 1;
             } else {
-                cities.set(mural.cityKey, {
-                    key: mural.cityKey,
-                    name: mural.cityName,
-                    region: mural.cityRegion,
+                provinces.set(provinceKey, {
+                    name: provinceKey,
                     count: 1,
                 });
             }
         });
-        return Array.from(cities.values()).sort((first, second) =>
+        return Array.from(provinces.values()).sort((first, second) =>
             second.count - first.count || first.name.localeCompare(second.name)
         );
     }, [murals]);
@@ -408,32 +406,28 @@ export default function HomeScreen() {
                 )}
 
                 <View style={styles.sectionHeading}>
-                    <Text style={styles.sectionTitle}>Jelajahi berdasarkan kota</Text>
+                    <Text style={styles.sectionTitle}>Jelajahi berdasarkan provinsi</Text>
                     <Text style={styles.sectionHint}>Jumlah mural</Text>
                 </View>
-                {cityStats.length > 0 ? (
+                {provinceStats.length > 0 ? (
                     <View style={styles.cityList}>
-                        {cityStats.map(city => (
+                        {provinceStats.map(province => (
                             <TouchableOpacity
-                                key={city.key}
+                                key={province.name}
                                 accessibilityRole="button"
-                                accessibilityLabel={`Lihat ${city.count} mural di ${city.name}`}
+                                accessibilityLabel={`Lihat ${province.count} mural di ${province.name}`}
                                 onPress={() => router.push({
                                     pathname: '/(tabs)/lokasi',
                                     params: {
-                                        cityKey: city.key,
-                                        cityName: city.name,
+                                        province: province.name,
                                     },
                                 })}
                                 style={styles.cityRow}
                             >
                                 <View style={styles.cityInfo}>
-                                    <Text style={styles.cityName}>{city.name}</Text>
-                                    {city.region ? (
-                                        <Text style={styles.cityRegion}>{city.region}</Text>
-                                    ) : null}
+                                    <Text style={styles.cityName}>{province.name}</Text>
                                 </View>
-                                <Text style={styles.cityCount}>{city.count}</Text>
+                                <Text style={styles.cityCount}>{province.count}</Text>
                                 <FontAwesome6
                                     name="chevron-right"
                                     size={13}
@@ -446,7 +440,7 @@ export default function HomeScreen() {
                 ) : (
                     <View style={styles.smallEmpty}>
                         <Text style={styles.emptyText}>
-                            Kota mural dengan koordinat valid akan muncul setelah dapat diproses dengan izin lokasi.
+                            Provinsi akan muncul setelah koordinat mural dapat diproses dengan izin lokasi.
                         </Text>
                     </View>
                 )}
@@ -678,10 +672,6 @@ const styles = StyleSheet.create({
         color: Palette.charcoal,
         fontSize: 14,
         fontWeight: '600',
-    },
-    cityRegion: {
-        color: Palette.textMuted,
-        fontSize: 12,
     },
     cityCount: {
         minWidth: 28,

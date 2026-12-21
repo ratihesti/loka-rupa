@@ -12,6 +12,7 @@ import { MuralCoverThumbnail } from '@/components/mural-photo-gallery';
 import { useAuth } from '@/contexts/auth-context';
 import { useForegroundLocation } from '@/hooks/use-foreground-location';
 import { Fonts, Palette } from '@/constants/theme';
+import { normalizeProvinceName } from '@/utils/cityGeocoding';
 import FontAwesome6 from '@expo/vector-icons/FontAwesome6';
 import { onValue, ref, update } from 'firebase/database';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -33,8 +34,7 @@ type Mural = {
     address: string;
     imageUrl: string;
     coordinates: GeoPoint | null;
-    cityKey: string;
-    cityName: string;
+    province: string;
 };
 
 type MuralSection = {
@@ -63,14 +63,12 @@ export default function LokasiScreen() {
     const [loadError, setLoadError] = useState('');
     const [searchText, setSearchText] = useState('');
     const [selectedCondition, setSelectedCondition] = useState<string | null>(null);
-    const [selectedCityKey, setSelectedCityKey] = useState<string | null>(null);
-    const [selectedCityName, setSelectedCityName] = useState('');
+    const [selectedProvince, setSelectedProvince] = useState('');
     const [selectedRadius, setSelectedRadius] = useState<number | null>(null);
     const [sortNearest, setSortNearest] = useState(true);
     const router = useRouter();
-    const params = useLocalSearchParams<{ cityKey?: string | string[]; cityName?: string | string[] }>();
-    const requestedCityKey = Array.isArray(params.cityKey) ? params.cityKey[0] : params.cityKey;
-    const requestedCityName = Array.isArray(params.cityName) ? params.cityName[0] : params.cityName;
+    const params = useLocalSearchParams<{ province?: string | string[] }>();
+    const requestedProvince = Array.isArray(params.province) ? params.province[0] : params.province;
     const { user } = useAuth();
     const {
         location: userLocation,
@@ -80,9 +78,8 @@ export default function LokasiScreen() {
     } = useForegroundLocation();
 
     useEffect(() => {
-        setSelectedCityKey(requestedCityKey || null);
-        setSelectedCityName(requestedCityName || '');
-    }, [requestedCityKey, requestedCityName]);
+        setSelectedProvince(normalizeProvinceName(requestedProvince));
+    }, [requestedProvince]);
 
     useEffect(() => {
         const muralsRef = ref(db, 'murals/');
@@ -106,8 +103,7 @@ export default function LokasiScreen() {
                             address: asText(mural.address),
                             imageUrl: asText(mural.imageUrl),
                             coordinates: parseCoordinateString(mural.coordinates),
-                            cityKey: asText(mural.cityKey),
-                            cityName: asText(mural.cityName),
+                            province: normalizeProvinceName(mural.province),
                         };
                     })
                     : [];
@@ -149,7 +145,7 @@ export default function LokasiScreen() {
         const results = muralsWithDistances.filter(mural =>
             mural.name.toLowerCase().includes(query)
             && (!selectedCondition || normalizeFilterValue(mural.condition) === selectedCondition)
-            && (!selectedCityKey || mural.cityKey === selectedCityKey)
+            && (!selectedProvince || mural.province === selectedProvince)
             && (
                 selectedRadius === null ||
                 (
@@ -174,7 +170,7 @@ export default function LokasiScreen() {
         muralsWithDistances,
         searchText,
         selectedCondition,
-        selectedCityKey,
+        selectedProvince,
         selectedRadius,
         sortNearest,
         userLocation,
@@ -183,7 +179,7 @@ export default function LokasiScreen() {
         ? [{ data: filteredMurals }]
         : [];
     const hasActiveFilters = Boolean(
-        searchText.trim() || selectedCondition || selectedCityKey || selectedRadius !== null
+        searchText.trim() || selectedCondition || selectedProvince || selectedRadius !== null
     );
 
     const handleRequestLocation = async () => {
@@ -290,8 +286,7 @@ export default function LokasiScreen() {
                         onPress={() => {
                             setSearchText('');
                             setSelectedCondition(null);
-                            setSelectedCityKey(null);
-                            setSelectedCityName('');
+                            setSelectedProvince('');
                             setSelectedRadius(null);
                             router.replace('/(tabs)/lokasi');
                         }}
@@ -309,7 +304,7 @@ export default function LokasiScreen() {
                     </TouchableOpacity>
                 </View>
 
-                {selectedCityKey ? (
+                {selectedProvince ? (
                     <View style={styles.selectedCity}>
                         <FontAwesome6
                             name="location-dot"
@@ -318,7 +313,7 @@ export default function LokasiScreen() {
                             color={Palette.pink}
                         />
                         <ThemedText style={styles.selectedCityText}>
-                            Kota: {selectedCityName || 'Dipilih'}
+                            Provinsi: {selectedProvince}
                         </ThemedText>
                     </View>
                 ) : null}
