@@ -28,14 +28,6 @@ export default function AppTabs() {
         />
       </NativeTabs.Trigger>
 
-      <NativeTabs.Trigger name="mapwebview">
-        <NativeTabs.Trigger.Label>Peta Lokasi</NativeTabs.Trigger.Label>
-        <NativeTabs.Trigger.Icon
-          src={require('@/assets/images/tabIcons/map-location-dot-solid.png')}
-          renderingMode="template"
-        />
-      </NativeTabs.Trigger>
-
       <NativeTabs.Trigger name="gmap">
         <NativeTabs.Trigger.Label>Google Maps</NativeTabs.Trigger.Label>
         <NativeTabs.Trigger.Icon
