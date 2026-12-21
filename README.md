@@ -115,8 +115,6 @@ Data simulasi yang digunakan dalam demonstrasi aplikasi terdiri atas 12 data mur
 
 Data tersebut digunakan untuk mendemonstrasikan fitur pemetaan, pencarian, penyaringan, pengelompokan berdasarkan provinsi, pengelolaan data, serta penyajian informasi mural.
 
-**Catatan:** Nama mural, nama seniman, deskripsi, dan lokasi mural pada data simulasi tidak merepresentasikan inventarisasi mural aktual yang telah diverifikasi di lapangan.
-
 Seluruh data mural dan dokumentasi pendukung disimpan dalam Firebase Realtime Database sehingga informasi dapat diperbarui dan ditampilkan secara real-time melalui aplikasi.
 
 ## 5. Tangkapan Layar Komponen Penting Produk
