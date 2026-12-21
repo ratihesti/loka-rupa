@@ -9,51 +9,84 @@ import MapView, { Marker } from 'react-native-maps';
 type MapMarker = {
     id: string;
     name: string;
+    description: string;
     latitude: number;
     longitude: number;
+};
+
+const asText = (value: unknown) =>
+    typeof value === 'string' ? value : '';
+
+const parseCoordinates = (value: unknown) => {
+    if (typeof value !== 'string') {
+        return null;
+    }
+
+    const parts = value.split(',');
+    if (parts.length !== 2 || parts.some(part => !part.trim())) {
+        return null;
+    }
+
+    const latitude = Number(parts[0]);
+    const longitude = Number(parts[1]);
+    if (
+        !Number.isFinite(latitude) ||
+        !Number.isFinite(longitude) ||
+        latitude < -90 ||
+        latitude > 90 ||
+        longitude < -180 ||
+        longitude > 180
+    ) {
+        return null;
+    }
+
+    return { latitude, longitude };
 };
 
 export default function MapScreen() {
     const [markers, setMarkers] = useState<MapMarker[]>([]);
     const [loading, setLoading] = useState(true);
+    const [loadError, setLoadError] = useState('');
 
     useEffect(() => {
-        const pointsRef = ref(db, 'points/');
+        const muralsRef = ref(db, 'murals/');
 
-        const unsubscribe = onValue(pointsRef, (snapshot) => {
-            const data = snapshot.val();
-            if (data) {
-                const parsedMarkers = Object.keys(data)
-                    .map(key => {
-                        const point = data[key];
-                        // Ensure coordinates is a string and not empty
-                        if (typeof point.coordinates !== 'string' || point.coordinates.trim() === '') {
-                            return null;
-                        }
-                        const [latitude, longitude] = point.coordinates.split(',').map(Number);
+        const unsubscribe = onValue(muralsRef, (snapshot) => {
+            const data = snapshot.val() as Record<string, unknown> | null;
+            const parsedMarkers = data
+                ? Object.entries(data).flatMap(([id, value]) => {
+                    if (!value || typeof value !== 'object') {
+                        return [];
+                    }
 
-                        // Validate that parsing was successful
-                        if (isNaN(latitude) || isNaN(longitude)) {
-                            console.warn(`Invalid coordinates for point ${key}:`, point.coordinates);
-                            return null;
-                        }
+                    const mural = value as Record<string, unknown>;
+                    const coordinates = parseCoordinates(mural.coordinates);
+                    if (!coordinates) {
+                        return [];
+                    }
 
-                        return {
-                            id: key,
-                            name: point.name,
-                            latitude,
-                            longitude,
-                        };
-                    })
-                    .filter((marker): marker is MapMarker => marker !== null);
+                    const description = [
+                        asText(mural.artist) && `Seniman: ${asText(mural.artist)}`,
+                        asText(mural.category) && `Kategori: ${asText(mural.category)}`,
+                        asText(mural.condition) && `Kondisi: ${asText(mural.condition)}`,
+                        asText(mural.address) && `Alamat: ${asText(mural.address)}`,
+                    ].filter(Boolean).join('\n');
 
-                setMarkers(parsedMarkers);
-            } else {
-                setMarkers([]);
-            }
+                    return [{
+                        id,
+                        name: asText(mural.name) || 'Mural',
+                        description,
+                        ...coordinates,
+                    }];
+                })
+                : [];
+
+            setMarkers(parsedMarkers);
+            setLoadError('');
             setLoading(false);
         }, (error) => {
-            console.error(error);
+            console.error('Gagal mengambil data mural untuk peta:', error);
+            setLoadError('Gagal memuat data mural. Periksa koneksi atau akses Firebase.');
             setLoading(false);
         });
 
@@ -65,6 +98,14 @@ export default function MapScreen() {
             <View style={styles.container}>
                 <ActivityIndicator size="large" />
                 <Text>Loading map data...</Text>
+            </View>
+        );
+    }
+
+    if (loadError) {
+        return (
+            <View style={styles.container}>
+                <Text>{loadError}</Text>
             </View>
         );
     }
@@ -87,7 +128,7 @@ export default function MapScreen() {
                         key={marker.id}
                         coordinate={{ latitude: marker.latitude, longitude: marker.longitude }}
                         title={marker.name}
-                        description={`Koordinat: ${marker.latitude}, ${marker.longitude}`}
+                        description={marker.description}
                     />
                 ))}
             </MapView>
