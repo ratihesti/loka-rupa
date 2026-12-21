@@ -250,3 +250,15 @@ export async function getMuralCoverPhoto(muralId: string) {
         hasPhotos: photos.length > 0,
     };
 }
+
+export async function getMuralIdsWithPhotos() {
+    const snapshot = await get(ref(database, 'photos/'));
+    const data = snapshot.val() as Record<string, unknown> | null;
+    return new Set(
+        data
+            ? Object.entries(data)
+                .filter(([, value]) => parsePhotoMetadata(value).length > 0)
+                .map(([muralId]) => muralId)
+            : []
+    );
+}
