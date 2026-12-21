@@ -1,4 +1,5 @@
 import { MuralPhotoDraftController } from '@/hooks/use-mural-photo-draft';
+import { Palette } from '@/constants/theme';
 import { Image } from 'expo-image';
 import {
     ActivityIndicator,
@@ -32,7 +33,7 @@ export function MuralPhotoDraftPicker({
                 style={[styles.actionButton, (draft.isPicking || draft.isSaving) && styles.disabled]}
             >
                 {draft.isPicking ? (
-                    <ActivityIndicator color="#fff" />
+                    <ActivityIndicator color={Palette.charcoal} />
                 ) : (
                     <Text style={styles.actionButtonText}>Pilih Foto dari Galeri</Text>
                 )}
@@ -98,17 +99,17 @@ const styles = StyleSheet.create({
         minHeight: 46,
         paddingHorizontal: 16,
         paddingVertical: 12,
-        borderRadius: 8,
+        borderRadius: 6,
         alignItems: 'center',
         justifyContent: 'center',
-        backgroundColor: '#0275d8',
+        backgroundColor: Palette.charcoal,
         marginBottom: 12,
     },
     disabled: {
         opacity: 0.6,
     },
     actionButtonText: {
-        color: '#fff',
+        color: Palette.surface,
         fontSize: 15,
         fontWeight: '600',
         textAlign: 'center',
@@ -118,40 +119,38 @@ const styles = StyleSheet.create({
         padding: 10,
         marginRight: 12,
         marginBottom: 8,
-        borderWidth: 1,
-        borderColor: '#d1d5db',
-        borderRadius: 10,
-        backgroundColor: '#fff',
+        borderBottomWidth: StyleSheet.hairlineWidth,
+        borderBottomColor: Palette.border,
     },
     image: {
         width: '100%',
         height: 140,
-        borderRadius: 6,
-        backgroundColor: '#e8edf2',
+        borderRadius: 3,
+        backgroundColor: Palette.offWhite,
     },
     captionInput: {
         minHeight: 42,
         paddingHorizontal: 10,
         marginTop: 8,
         borderWidth: 1,
-        borderColor: '#d1d5db',
+        borderColor: Palette.border,
         borderRadius: 6,
-        color: '#111827',
+        color: Palette.charcoal,
     },
     coverSelected: {
-        color: '#047857',
+        color: Palette.yellowOrange,
         fontSize: 13,
         fontWeight: '700',
         paddingVertical: 8,
     },
     coverAction: {
-        color: '#0275d8',
+        color: Palette.charcoal,
         fontSize: 13,
         fontWeight: '600',
         paddingVertical: 8,
     },
     removeText: {
-        color: '#b91c1c',
+        color: Palette.danger,
         fontSize: 13,
         fontWeight: '600',
         paddingVertical: 8,

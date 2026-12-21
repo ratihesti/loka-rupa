@@ -1,4 +1,6 @@
 import { database } from '@/config/firebaseConfig';
+import { AuthRequired } from '@/components/auth-required';
+import { useAuth } from '@/contexts/auth-context';
 import { MuralPhotoDraftPicker } from '@/components/mural-photo-draft';
 import {
     MuralPhotoCover,
@@ -6,7 +8,11 @@ import {
     useMuralPhotoCollection,
 } from '@/components/mural-photo-gallery';
 import { useMuralPhotoDraft } from '@/hooks/use-mural-photo-draft';
+import { AppButton } from '@/components/ui/app-button';
+import { Palette } from '@/constants/theme';
 import { setMuralCover } from '@/utils/muralPhotos';
+import { reverseGeocodeCity } from '@/utils/cityGeocoding';
+import { parseCoordinateString } from '@/utils/geo';
 import * as Location from 'expo-location';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { get, ref, update } from 'firebase/database';
@@ -15,7 +21,6 @@ import { useEffect, useState } from 'react';
 import {
     ActivityIndicator,
     Alert,
-    Button,
     Platform,
     ScrollView,
     StyleSheet,
@@ -31,6 +36,7 @@ const asText = (value: unknown) =>
 const FormEditMural = () => {
     const router = useRouter();
     const params = useLocalSearchParams();
+    const { user, initializing: authInitializing, error: authError } = useAuth();
     const muralId = Array.isArray(params.id) ? params.id[0] : params.id;
     const photoDraft = useMuralPhotoDraft();
     const photoCollection = useMuralPhotoCollection(muralId || '');
@@ -41,10 +47,10 @@ const FormEditMural = () => {
     const [loadError, setLoadError] = useState('');
     const [name, setName] = useState('');
     const [artist, setArtist] = useState('');
-    const [category, setCategory] = useState('');
     const [description, setDescription] = useState('');
     const [address, setAddress] = useState('');
     const [coordinates, setCoordinates] = useState('');
+    const [originalCoordinates, setOriginalCoordinates] = useState('');
     const [accuracy, setAccuracy] = useState('');
     const [condition, setCondition] = useState('');
     const [imageUrl, setImageUrl] = useState('');
@@ -54,6 +60,11 @@ const FormEditMural = () => {
         let isMounted = true;
 
         const loadMural = async () => {
+            if (!user) {
+                setLoading(false);
+                return;
+            }
+            setLoading(true);
             if (!muralId) {
                 setLoadError('ID mural tidak ditemukan.');
                 setLoading(false);
@@ -75,10 +86,10 @@ const FormEditMural = () => {
                 const mural = snapshot.val() as Record<string, unknown>;
                 setName(asText(mural.name));
                 setArtist(asText(mural.artist));
-                setCategory(asText(mural.category));
                 setDescription(asText(mural.description));
                 setAddress(asText(mural.address));
                 setCoordinates(asText(mural.coordinates));
+                setOriginalCoordinates(asText(mural.coordinates));
                 setAccuracy(asText(mural.accuracy));
                 setCondition(asText(mural.condition));
                 setImageUrl(asText(mural.imageUrl));
@@ -100,7 +111,7 @@ const FormEditMural = () => {
         return () => {
             isMounted = false;
         };
-    }, [muralId]);
+    }, [muralId, user?.uid]);
 
     const getCoordinates = async () => {
         try {
@@ -179,7 +190,6 @@ const FormEditMural = () => {
         if (
             !name.trim() ||
             !artist.trim() ||
-            !category.trim() ||
             !description.trim() ||
             !coordinates.trim() ||
             !condition.trim()
@@ -194,15 +204,39 @@ const FormEditMural = () => {
         let muralSaved = false;
         try {
             setSaving(true);
+            const coordinatesChanged = coordinates.trim() !== originalCoordinates.trim();
+            let cityFields: Record<string, string | null> = {};
+            if (coordinatesChanged) {
+                let city = null;
+                const point = parseCoordinateString(coordinates.trim());
+                if (point && Platform.OS !== 'web') {
+                    try {
+                        const permission = await Location.getForegroundPermissionsAsync();
+                        if (permission.granted) {
+                            city = await reverseGeocodeCity(point);
+                        }
+                    } catch (error) {
+                        console.warn('Gagal memperbarui metadata kota mural:', error);
+                    }
+                }
+                cityFields = city
+                    ? { ...city, cityGeocodingStatus: 'resolved' }
+                    : {
+                        cityName: null,
+                        cityRegion: null,
+                        cityKey: null,
+                        cityGeocodingStatus: null,
+                    };
+            }
             await update(ref(database, `murals/${muralId}`), {
                 name: name.trim(),
                 artist: artist.trim(),
-                category: category.trim(),
                 description: description.trim(),
                 address: address.trim(),
                 coordinates: coordinates.trim(),
                 accuracy: accuracy.trim(),
                 condition: condition.trim(),
+                ...cityFields,
             });
             muralSaved = true;
 
@@ -241,14 +275,41 @@ const FormEditMural = () => {
         }
     };
 
+    if (authInitializing) {
+        return (
+            <SafeAreaProvider style={{ flex: 1, backgroundColor: Palette.offWhite }}>
+                <SafeAreaView style={styles.stateContainer}>
+                    <ActivityIndicator size="large" color={Palette.charcoal} />
+                </SafeAreaView>
+            </SafeAreaProvider>
+        );
+    }
+
+    if (!user) {
+        return (
+            <SafeAreaProvider style={{ flex: 1, backgroundColor: Palette.offWhite }}>
+                <SafeAreaView style={{ flex: 1 }}>
+                    <Stack.Screen options={{ title: 'Edit Data Mural' }} />
+                    <AuthRequired
+                        returnTo={muralId
+                            ? `/formeditlocation?id=${encodeURIComponent(muralId)}`
+                            : '/(tabs)/lokasi'}
+                        title="Masuk untuk mengedit mural"
+                        description={authError || 'Akun diperlukan untuk menyimpan perubahan mural.'}
+                    />
+                </SafeAreaView>
+            </SafeAreaProvider>
+        );
+    }
+
     return (
-        <SafeAreaProvider style={{ flex: 1, backgroundColor: 'white' }}>
+        <SafeAreaProvider style={{ flex: 1, backgroundColor: Palette.offWhite }}>
             <SafeAreaView style={{ flex: 1 }}>
                 <Stack.Screen options={{ title: 'Edit Data Mural' }} />
 
                 {loading ? (
                     <View style={styles.stateContainer}>
-                        <ActivityIndicator size="large" color="#007AFF" />
+                        <ActivityIndicator size="large" color={Palette.charcoal} />
                     </View>
                 ) : loadError ? (
                     <View style={styles.stateContainer}>
@@ -275,14 +336,6 @@ const FormEditMural = () => {
                             placeholder="Masukkan nama seniman"
                             value={artist}
                             onChangeText={setArtist}
-                        />
-
-                        <Text style={styles.inputTitle}>Kategori *</Text>
-                        <TextInput
-                            style={styles.input}
-                            placeholder="Contoh: Budaya, Lingkungan, Sosial"
-                            value={category}
-                            onChangeText={setCategory}
                         />
 
                         <Text style={styles.inputTitle}>Deskripsi *</Text>
@@ -323,11 +376,13 @@ const FormEditMural = () => {
 
                         <View style={styles.button}>
                             {locationLoading ? (
-                                <ActivityIndicator size="small" color="#007AFF" />
+                                <ActivityIndicator size="small" color={Palette.charcoal} />
                             ) : (
-                                <Button
+                                <AppButton
                                     title="Ambil Lokasi GPS"
-                                    onPress={getCoordinates}
+                                    icon="location-crosshairs"
+                                    variant="secondary"
+                                    onPress={() => void getCoordinates()}
                                 />
                             )}
                         </View>
@@ -366,11 +421,11 @@ const FormEditMural = () => {
 
                         <View style={styles.button}>
                             {saving || photoDraft.isSaving ? (
-                                <ActivityIndicator size="small" color="#007AFF" />
+                                <ActivityIndicator size="small" color={Palette.charcoal} />
                             ) : (
-                                <Button
+                                <AppButton
                                     title="Simpan Perubahan"
-                                    onPress={handleUpdate}
+                                    onPress={() => void handleUpdate()}
                                     disabled={saving}
                                 />
                             )}
@@ -384,43 +439,52 @@ const FormEditMural = () => {
 
 const styles = StyleSheet.create({
     scrollContent: {
-        paddingBottom: 30,
+        paddingHorizontal: 4,
+        paddingBottom: 36,
     },
     stateContainer: {
         flex: 1,
         justifyContent: 'center',
         alignItems: 'center',
         padding: 20,
+        backgroundColor: Palette.offWhite,
     },
     sectionTitle: {
         fontSize: 18,
-        fontWeight: 'bold',
+        fontWeight: '700',
         marginHorizontal: 12,
         marginTop: 22,
         marginBottom: 5,
+        color: Palette.charcoal,
     },
     inputTitle: {
         marginLeft: 12,
         marginTop: 12,
         fontSize: 15,
         fontWeight: '600',
+        color: Palette.charcoal,
     },
     input: {
-        height: 45,
-        margin: 12,
-        borderWidth: 1,
-        padding: 10,
-        borderRadius: 6,
-        borderColor: '#cccccc',
+        height: 48,
+        marginHorizontal: 12,
+        marginTop: 6,
+        paddingHorizontal: 2,
+        borderBottomWidth: StyleSheet.hairlineWidth,
+        borderColor: Palette.border,
+        backgroundColor: 'transparent',
+        color: Palette.charcoal,
     },
     textInput: {
-        padding: 10,
-        borderWidth: 1,
-        margin: 12,
-        borderRadius: 6,
+        paddingHorizontal: 2,
+        paddingVertical: 10,
+        marginHorizontal: 12,
+        marginTop: 6,
+        borderBottomWidth: StyleSheet.hairlineWidth,
         height: 100,
         textAlignVertical: 'top',
-        borderColor: '#cccccc',
+        borderColor: Palette.border,
+        backgroundColor: 'transparent',
+        color: Palette.charcoal,
     },
     button: {
         margin: 12,

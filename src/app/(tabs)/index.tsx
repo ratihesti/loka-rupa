@@ -1,13 +1,20 @@
 import { MuralCoverThumbnail } from '@/components/mural-photo-gallery';
+import { AccountActions } from '@/components/account-actions';
 import { database } from '@/config/firebaseConfig';
-import { MaxContentWidth } from '@/constants/theme';
+import { useAuth } from '@/contexts/auth-context';
+import { useBookmarks } from '@/contexts/bookmark-context';
+import { Fonts, MaxContentWidth, Palette } from '@/constants/theme';
 import { getMuralIdsWithPhotos } from '@/utils/muralPhotos';
+import { reverseGeocodeCity } from '@/utils/cityGeocoding';
+import { parseCoordinateString } from '@/utils/geo';
 import FontAwesome6 from '@expo/vector-icons/FontAwesome6';
 import { useFocusEffect, useRouter } from 'expo-router';
-import { onValue, ref } from 'firebase/database';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { onValue, ref, update } from 'firebase/database';
+import * as Location from 'expo-location';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
     ActivityIndicator,
+    Platform,
     ScrollView,
     StyleSheet,
     Text,
@@ -19,11 +26,15 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 type Mural = {
     id: string;
     name: string;
-    category: string;
     condition: string;
     address: string;
     imageUrl: string;
     createdAt: string;
+    coordinates: string;
+    cityName: string;
+    cityRegion: string;
+    cityKey: string;
+    cityGeocodingStatus: string;
 };
 
 type ConditionStat = {
@@ -55,30 +66,10 @@ function getConditionStats(murals: Mural[]): ConditionStat[] {
     return Array.from(counts.values());
 }
 
-function QuickAccessButton({
-    icon,
-    label,
-    onPress,
-}: {
-    icon: string;
-    label: string;
-    onPress: () => void;
-}) {
-    return (
-        <TouchableOpacity
-            accessibilityRole="button"
-            accessibilityLabel={label}
-            onPress={onPress}
-            style={styles.quickAction}
-        >
-            <FontAwesome6 name={icon} size={19} iconStyle="solid" color="#1768ac" />
-            <Text style={styles.quickActionLabel}>{label}</Text>
-        </TouchableOpacity>
-    );
-}
-
 export default function HomeScreen() {
     const router = useRouter();
+    const { user, initializing: authInitializing } = useAuth();
+    const { muralIds, loading: bookmarksLoading } = useBookmarks();
     const [murals, setMurals] = useState<Mural[]>([]);
     const [loading, setLoading] = useState(true);
     const [loadError, setLoadError] = useState('');
@@ -87,6 +78,8 @@ export default function HomeScreen() {
     const [featuredMuralId, setFeaturedMuralId] = useState<string | null>(null);
     const [featuredLoading, setFeaturedLoading] = useState(false);
     const [featuredError, setFeaturedError] = useState('');
+    const lastBackfillFocus = useRef<number | null>(null);
+    const processedCityIds = useRef(new Set<string>());
 
     useFocusEffect(
         useCallback(() => {
@@ -110,11 +103,15 @@ export default function HomeScreen() {
                         return [{
                             id,
                             name: asText(mural.name),
-                            category: asText(mural.category),
                             condition: asText(mural.condition),
                             address: asText(mural.address),
                             imageUrl: asText(mural.imageUrl),
                             createdAt: asText(mural.createdAt),
+                            coordinates: asText(mural.coordinates),
+                            cityName: asText(mural.cityName),
+                            cityRegion: asText(mural.cityRegion),
+                            cityKey: asText(mural.cityKey),
+                            cityGeocodingStatus: asText(mural.cityGeocodingStatus),
                         }];
                     })
                     : [];
@@ -132,6 +129,67 @@ export default function HomeScreen() {
         return () => unsubscribe();
     }, [retryCount]);
 
+    useEffect(() => {
+        if (
+            loading
+            || loadError
+            || Platform.OS === 'web'
+            || lastBackfillFocus.current === focusRefresh
+        ) {
+            return;
+        }
+        lastBackfillFocus.current = focusRefresh;
+
+        let isActive = true;
+        const backfillCityMetadata = async () => {
+            try {
+                const permission = await Location.getForegroundPermissionsAsync();
+                if (!isActive || !permission.granted) {
+                    return;
+                }
+
+                const pending = murals.filter(mural =>
+                    !mural.cityKey
+                    && mural.cityGeocodingStatus !== 'unavailable'
+                    && !processedCityIds.current.has(mural.id)
+                    && parseCoordinateString(mural.coordinates)
+                ).slice(0, 3);
+
+                for (const mural of pending) {
+                    if (!isActive) {
+                        return;
+                    }
+                    processedCityIds.current.add(mural.id);
+                    try {
+                        const coordinates = parseCoordinateString(mural.coordinates);
+                        if (!coordinates) {
+                            continue;
+                        }
+                        const city = await reverseGeocodeCity(coordinates);
+                        if (!isActive) {
+                            return;
+                        }
+                        await update(ref(database, `murals/${mural.id}`), city
+                            ? { ...city, cityGeocodingStatus: 'resolved' }
+                            : { cityGeocodingStatus: 'unavailable' });
+                        if (pending.indexOf(mural) < pending.length - 1) {
+                            await new Promise(resolve => setTimeout(resolve, 1100));
+                        }
+                    } catch (error) {
+                        console.warn(`Gagal memperoleh kota mural ${mural.id}:`, error);
+                    }
+                }
+            } catch (error) {
+                console.warn('Gagal memeriksa izin untuk melengkapi metadata kota:', error);
+            }
+        };
+
+        void backfillCityMetadata();
+        return () => {
+            isActive = false;
+        };
+    }, [focusRefresh, loadError, loading]);
+
     const sortedMurals = useMemo(
         () => [...murals].sort((first, second) => {
             const firstTime = Date.parse(first.createdAt) || 0;
@@ -141,11 +199,33 @@ export default function HomeScreen() {
         [murals]
     );
     const recentMurals = useMemo(() => sortedMurals.slice(0, 4), [sortedMurals]);
-    const categoryCount = useMemo(
-        () => new Set(murals.map(mural => normalize(mural.category)).filter(Boolean)).size,
-        [murals]
-    );
     const conditionStats = useMemo(() => getConditionStats(murals), [murals]);
+    const cityStats = useMemo(() => {
+        const cities = new Map<string, { key: string; name: string; region: string; count: number }>();
+        murals.forEach(mural => {
+            if (!mural.cityKey || !mural.cityName) {
+                return;
+            }
+            const city = cities.get(mural.cityKey);
+            if (city) {
+                city.count += 1;
+            } else {
+                cities.set(mural.cityKey, {
+                    key: mural.cityKey,
+                    name: mural.cityName,
+                    region: mural.cityRegion,
+                    count: 1,
+                });
+            }
+        });
+        return Array.from(cities.values()).sort((first, second) =>
+            second.count - first.count || first.name.localeCompare(second.name)
+        );
+    }, [murals]);
+    const savedMuralCount = useMemo(
+        () => murals.filter(mural => muralIds.has(mural.id)).length,
+        [muralIds, murals]
+    );
     const featuredMural = sortedMurals.find(mural => mural.id === featuredMuralId) || null;
 
     useEffect(() => {
@@ -202,9 +282,10 @@ export default function HomeScreen() {
                 <View style={styles.hero}>
                     <View style={styles.brandRow}>
                         <View style={styles.brandMark}>
-                            <FontAwesome6 name="palette" size={21} iconStyle="solid" color="#fff" />
+                            <FontAwesome6 name="palette" size={21} iconStyle="solid" color={Palette.charcoal} />
                         </View>
                         <Text style={styles.brandName}>LOKA RUPA</Text>
+                        <AccountActions />
                     </View>
                     <Text style={styles.heroTitle}>Jelajahi cerita mural.</Text>
                     <Text style={styles.heroSubtitle}>
@@ -225,39 +306,77 @@ export default function HomeScreen() {
                     </View>
                 ) : null}
 
-                <View style={styles.quickAccess}>
-                    <QuickAccessButton
-                        icon="plus"
-                        label="Input"
-                        onPress={() => router.push('/(tabs)/forminputlocation')}
-                    />
-                    <QuickAccessButton
-                        icon="list"
-                        label="Daftar"
-                        onPress={() => router.push('/(tabs)/lokasi')}
-                    />
-                    <QuickAccessButton
-                        icon="map-location-dot"
-                        label="Peta"
-                        onPress={() => router.push('/(tabs)/gmap')}
-                    />
-                </View>
+                <Text style={styles.sectionTitle}>Mural pilihan</Text>
+                {featuredError ? (
+                    <View style={styles.smallEmpty}>
+                        <Text style={styles.emptyText}>{featuredError}</Text>
+                    </View>
+                ) : null}
+                {featuredLoading ? (
+                    <View style={styles.loadingCard}>
+                        <ActivityIndicator color={Palette.charcoal} />
+                        <Text style={styles.emptyText}>Mencari mural dengan foto cover...</Text>
+                    </View>
+                ) : loadError && murals.length === 0 ? (
+                    <View style={styles.emptyCard}>
+                        <Text style={styles.emptyText}>Foto pilihan belum dapat dimuat.</Text>
+                    </View>
+                ) : featuredMural ? (
+                    <TouchableOpacity
+                        accessibilityRole="button"
+                        accessibilityLabel={`Buka mural pilihan ${featuredMural.name || 'tanpa nama'}`}
+                        onPress={() => openMuralDetail(featuredMural.id)}
+                        style={styles.featuredCard}
+                    >
+                        <MuralCoverThumbnail
+                            key={`${featuredMural.id}-${focusRefresh}`}
+                            muralId={featuredMural.id}
+                            imageUrl={featuredMural.imageUrl}
+                            style={styles.featuredCover}
+                        />
+                        <View style={styles.featuredInfo}>
+                            <Text style={styles.featuredName} numberOfLines={1}>
+                                {featuredMural.name || 'Tanpa nama'}
+                            </Text>
+                            {featuredMural.condition ? (
+                                <Text style={styles.recentMeta}>{featuredMural.condition}</Text>
+                            ) : null}
+                            {featuredMural.address ? (
+                                <Text style={styles.recentAddress} numberOfLines={1}>
+                                    {featuredMural.address}
+                                </Text>
+                            ) : null}
+                        </View>
+                    </TouchableOpacity>
+                ) : featuredError ? null : (
+                    <View style={styles.emptyCard}>
+                        <FontAwesome6 name="paintbrush" size={21} iconStyle="solid" color={Palette.textMuted} />
+                        <Text style={styles.emptyTitle}>Belum ada foto cover</Text>
+                        <Text style={styles.emptyText}>
+                            Mural dengan foto galeri atau foto lama akan tampil di sini.
+                        </Text>
+                    </View>
+                )}
 
                 <Text style={styles.sectionTitle}>Ringkasan mural</Text>
                 <View style={styles.statsRow}>
                     <View style={styles.statCard}>
                         <View style={styles.statIcon}>
-                            <FontAwesome6 name="images" size={16} iconStyle="solid" color="#1768ac" />
+                            <FontAwesome6 name="images" size={16} iconStyle="solid" color={Palette.charcoal} />
                         </View>
                         <Text style={styles.statValue}>{metricValue(murals.length)}</Text>
                         <Text style={styles.statLabel}>Total mural</Text>
                     </View>
                     <View style={styles.statCard}>
                         <View style={styles.statIcon}>
-                            <FontAwesome6 name="layer-group" size={16} iconStyle="solid" color="#1768ac" />
+                            <FontAwesome6 name="bookmark" size={16} iconStyle="solid" color={Palette.pink} />
                         </View>
-                        <Text style={styles.statValue}>{metricValue(categoryCount)}</Text>
-                        <Text style={styles.statLabel}>Kategori unik</Text>
+                        <Text style={styles.statValue}>
+                            {user && !authInitializing && !bookmarksLoading
+                                ? metricValue(savedMuralCount)
+                                : '—'}
+                        </Text>
+                        <Text style={styles.statLabel}>Bookmark saya</Text>
                     </View>
                 </View>
 
@@ -267,7 +386,7 @@ export default function HomeScreen() {
                 </View>
                 {loading && murals.length === 0 ? (
                     <View style={styles.inlineLoading}>
-                        <ActivityIndicator size="small" color="#1768ac" />
+                        <ActivityIndicator size="small" color={Palette.charcoal} />
                     </View>
                 ) : loadError && murals.length === 0 ? (
                     <View style={styles.smallEmpty}>
@@ -289,6 +408,50 @@ export default function HomeScreen() {
                 )}
 
                 <View style={styles.sectionHeading}>
+                    <Text style={styles.sectionTitle}>Jelajahi berdasarkan kota</Text>
+                    <Text style={styles.sectionHint}>Jumlah mural</Text>
+                </View>
+                {cityStats.length > 0 ? (
+                    <View style={styles.cityList}>
+                        {cityStats.map(city => (
+                            <TouchableOpacity
+                                key={city.key}
+                                accessibilityRole="button"
+                                accessibilityLabel={`Lihat ${city.count} mural di ${city.name}`}
+                                onPress={() => router.push({
+                                    pathname: '/(tabs)/lokasi',
+                                    params: {
+                                        cityKey: city.key,
+                                        cityName: city.name,
+                                    },
+                                })}
+                                style={styles.cityRow}
+                            >
+                                <View style={styles.cityInfo}>
+                                    <Text style={styles.cityName}>{city.name}</Text>
+                                    {city.region ? (
+                                        <Text style={styles.cityRegion}>{city.region}</Text>
+                                    ) : null}
+                                </View>
+                                <Text style={styles.cityCount}>{city.count}</Text>
+                                <FontAwesome6
+                                    name="chevron-right"
+                                    size={13}
+                                    iconStyle="solid"
+                                    color={Palette.textMuted}
+                                />
+                            </TouchableOpacity>
+                        ))}
+                    </View>
+                ) : (
+                    <View style={styles.smallEmpty}>
+                        <Text style={styles.emptyText}>
+                            Kota mural dengan koordinat valid akan muncul setelah dapat diproses dengan izin lokasi.
+                        </Text>
+                    </View>
+                )}
+
+                <View style={styles.sectionHeading}>
                     <Text style={styles.sectionTitle}>Mural terbaru</Text>
                     <TouchableOpacity
                         accessibilityRole="button"
@@ -299,7 +462,7 @@ export default function HomeScreen() {
                 </View>
                 {loading && murals.length === 0 ? (
                     <View style={styles.loadingCard}>
-                        <ActivityIndicator color="#1768ac" />
+                        <ActivityIndicator color={Palette.charcoal} />
                         <Text style={styles.emptyText}>Memuat data mural...</Text>
                     </View>
                 ) : loadError && murals.length === 0 ? (
@@ -325,9 +488,9 @@ export default function HomeScreen() {
                                     <Text style={styles.recentName} numberOfLines={1}>
                                         {mural.name || 'Tanpa nama'}
                                     </Text>
-                                    {mural.category ? (
+                                    {mural.condition ? (
                                         <Text style={styles.recentMeta} numberOfLines={1}>
-                                            {mural.category}
+                                            {mural.condition}
                                         </Text>
                                     ) : null}
                                     {mural.address ? (
@@ -341,7 +504,7 @@ export default function HomeScreen() {
                     </View>
                 ) : (
                     <View style={styles.emptyCard}>
-                        <FontAwesome6 name="images" size={22} iconStyle="solid" color="#8ba1b7" />
+                        <FontAwesome6 name="images" size={22} iconStyle="solid" color={Palette.textMuted} />
                         <Text style={styles.emptyTitle}>Belum ada mural</Text>
                         <Text style={styles.emptyText}>
                             Mural yang sudah diinput akan tampil di sini.
@@ -349,57 +512,6 @@ export default function HomeScreen() {
                     </View>
                 )}
 
-                <Text style={styles.sectionTitle}>Mural pilihan</Text>
-                {featuredError ? (
-                    <View style={styles.smallEmpty}>
-                        <Text style={styles.emptyText}>{featuredError}</Text>
-                    </View>
-                ) : null}
-                {featuredLoading ? (
-                    <View style={styles.loadingCard}>
-                        <ActivityIndicator color="#1768ac" />
-                        <Text style={styles.emptyText}>Mencari mural dengan foto cover...</Text>
-                    </View>
-                ) : loadError && murals.length === 0 ? (
-                    <View style={styles.emptyCard}>
-                        <Text style={styles.emptyText}>Foto pilihan belum dapat dimuat.</Text>
-                    </View>
-                ) : featuredMural ? (
-                    <TouchableOpacity
-                        accessibilityRole="button"
-                        accessibilityLabel={`Buka mural pilihan ${featuredMural.name || 'tanpa nama'}`}
-                        onPress={() => openMuralDetail(featuredMural.id)}
-                        style={styles.featuredCard}
-                    >
-                        <MuralCoverThumbnail
-                            key={`${featuredMural.id}-${focusRefresh}`}
-                            muralId={featuredMural.id}
-                            imageUrl={featuredMural.imageUrl}
-                            style={styles.featuredCover}
-                        />
-                        <View style={styles.featuredInfo}>
-                            <Text style={styles.featuredName} numberOfLines={1}>
-                                {featuredMural.name || 'Tanpa nama'}
-                            </Text>
-                            {featuredMural.category ? (
-                                <Text style={styles.recentMeta}>{featuredMural.category}</Text>
-                            ) : null}
-                            {featuredMural.address ? (
-                                <Text style={styles.recentAddress} numberOfLines={1}>
-                                    {featuredMural.address}
-                                </Text>
-                            ) : null}
-                        </View>
-                    </TouchableOpacity>
-                ) : featuredError ? null : (
-                    <View style={styles.emptyCard}>
-                        <FontAwesome6 name="paintbrush" size={21} iconStyle="solid" color="#8ba1b7" />
-                        <Text style={styles.emptyTitle}>Belum ada foto cover</Text>
-                        <Text style={styles.emptyText}>
-                            Mural dengan foto galeri atau foto lama akan tampil di sini.
-                        </Text>
-                    </View>
-                )}
             </ScrollView>
         </SafeAreaView>
     );
@@ -408,7 +520,7 @@ export default function HomeScreen() {
 const styles = StyleSheet.create({
     safeArea: {
         flex: 1,
-        backgroundColor: '#e3e8ee',
+        backgroundColor: Palette.offWhite,
     },
     content: {
         width: '100%',
@@ -419,9 +531,7 @@ const styles = StyleSheet.create({
         paddingBottom: 28,
     },
     hero: {
-        padding: 18,
-        borderRadius: 16,
-        backgroundColor: '#1768ac',
+        paddingVertical: 8,
     },
     brandRow: {
         flexDirection: 'row',
@@ -434,23 +544,24 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         justifyContent: 'center',
         borderRadius: 11,
-        backgroundColor: 'rgba(255,255,255,0.2)',
+        backgroundColor: Palette.softYellow,
     },
     brandName: {
-        color: '#fff',
+        color: Palette.charcoal,
         fontSize: 13,
         fontWeight: '700',
         letterSpacing: 1.2,
     },
     heroTitle: {
-        marginTop: 15,
-        color: '#fff',
-        fontSize: 25,
+        marginTop: 20,
+        color: Palette.charcoal,
+        fontFamily: Fonts?.serif,
+        fontSize: 29,
         fontWeight: '700',
     },
     heroSubtitle: {
         marginTop: 5,
-        color: '#eaf3fb',
+        color: Palette.textMuted,
         fontSize: 14,
         lineHeight: 20,
     },
@@ -462,48 +573,28 @@ const styles = StyleSheet.create({
         marginTop: 12,
         padding: 12,
         borderRadius: 10,
-        backgroundColor: '#fff1f0',
+        backgroundColor: Palette.pinkSoft,
     },
     errorText: {
         flex: 1,
-        color: '#9f2d27',
+        color: Palette.danger,
         fontSize: 13,
     },
     retryButton: {
         paddingHorizontal: 10,
         paddingVertical: 7,
         borderRadius: 7,
-        backgroundColor: '#fff',
+        backgroundColor: Palette.surface,
     },
     retryText: {
-        color: '#1768ac',
-        fontSize: 13,
-        fontWeight: '600',
-    },
-    quickAccess: {
-        flexDirection: 'row',
-        gap: 9,
-        marginTop: 12,
-    },
-    quickAction: {
-        flex: 1,
-        minHeight: 72,
-        alignItems: 'center',
-        justifyContent: 'center',
-        gap: 6,
-        paddingVertical: 9,
-        borderRadius: 12,
-        backgroundColor: '#fff',
-    },
-    quickActionLabel: {
-        color: '#263445',
+        color: Palette.pink,
         fontSize: 13,
         fontWeight: '600',
     },
     sectionTitle: {
         marginTop: 19,
         marginBottom: 9,
-        color: '#263445',
+        color: Palette.charcoal,
         fontSize: 18,
         fontWeight: '700',
     },
@@ -513,10 +604,8 @@ const styles = StyleSheet.create({
     },
     statCard: {
         flex: 1,
-        minHeight: 105,
-        padding: 13,
-        borderRadius: 12,
-        backgroundColor: '#fff',
+        minHeight: 82,
+        paddingVertical: 8,
     },
     statIcon: {
         width: 30,
@@ -524,16 +613,16 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         justifyContent: 'center',
         borderRadius: 9,
-        backgroundColor: '#e8f2fb',
+        backgroundColor: 'transparent',
     },
     statValue: {
         marginTop: 6,
-        color: '#143b69',
+        color: Palette.charcoal,
         fontSize: 23,
         fontWeight: '700',
     },
     statLabel: {
-        color: '#64748b',
+        color: Palette.textMuted,
         fontSize: 12,
     },
     sectionHeading: {
@@ -543,7 +632,7 @@ const styles = StyleSheet.create({
     },
     sectionHint: {
         marginTop: 10,
-        color: '#64748b',
+        color: Palette.textMuted,
         fontSize: 12,
     },
     conditionList: {
@@ -558,16 +647,48 @@ const styles = StyleSheet.create({
         gap: 8,
         paddingHorizontal: 10,
         borderRadius: 17,
-        backgroundColor: '#fff',
+        backgroundColor: Palette.surface,
     },
     conditionLabel: {
-        color: '#405267',
+        color: Palette.charcoal,
         fontSize: 12,
     },
     conditionCount: {
-        color: '#1768ac',
+        color: Palette.charcoal,
         fontSize: 12,
         fontWeight: '700',
+    },
+    cityList: {
+        borderTopWidth: 1,
+        borderTopColor: Palette.border,
+    },
+    cityRow: {
+        minHeight: 56,
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 12,
+        borderBottomWidth: 1,
+        borderBottomColor: Palette.border,
+    },
+    cityInfo: {
+        flex: 1,
+        gap: 2,
+    },
+    cityName: {
+        color: Palette.charcoal,
+        fontSize: 14,
+        fontWeight: '600',
+    },
+    cityRegion: {
+        color: Palette.textMuted,
+        fontSize: 12,
+    },
+    cityCount: {
+        minWidth: 28,
+        color: Palette.charcoal,
+        fontSize: 14,
+        fontWeight: '700',
+        textAlign: 'right',
     },
     inlineLoading: {
         minHeight: 34,
@@ -578,7 +699,7 @@ const styles = StyleSheet.create({
     },
     seeAll: {
         marginTop: 10,
-        color: '#1768ac',
+        color: Palette.pink,
         fontSize: 13,
         fontWeight: '600',
     },
@@ -586,18 +707,18 @@ const styles = StyleSheet.create({
         gap: 8,
     },
     recentCard: {
-        minHeight: 84,
+        minHeight: 92,
         flexDirection: 'row',
         alignItems: 'center',
-        padding: 9,
-        borderRadius: 12,
-        backgroundColor: '#fff',
+        paddingVertical: 10,
+        borderBottomWidth: StyleSheet.hairlineWidth,
+        borderBottomColor: Palette.border,
     },
     recentThumbnail: {
-        width: 66,
-        height: 66,
+        width: 88,
+        height: 88,
         marginRight: 11,
-        borderRadius: 8,
+        borderRadius: 3,
     },
     recentInfo: {
         flex: 1,
@@ -605,65 +726,60 @@ const styles = StyleSheet.create({
         gap: 3,
     },
     recentName: {
-        color: '#1f2937',
+        color: Palette.charcoal,
         fontSize: 15,
         fontWeight: '700',
     },
     recentMeta: {
-        color: '#1768ac',
+        color: Palette.charcoal,
         fontSize: 12,
         fontWeight: '600',
     },
     recentAddress: {
-        color: '#64748b',
+        color: Palette.textMuted,
         fontSize: 12,
     },
     emptyCard: {
-        minHeight: 120,
+        minHeight: 72,
         alignItems: 'center',
         justifyContent: 'center',
-        padding: 18,
-        borderRadius: 12,
-        backgroundColor: '#fff',
+        paddingVertical: 16,
     },
     emptyTitle: {
         marginTop: 8,
-        color: '#405267',
+        color: Palette.charcoal,
         fontSize: 15,
         fontWeight: '700',
     },
     emptyText: {
         marginTop: 4,
-        color: '#718096',
+        color: Palette.textMuted,
         fontSize: 13,
         textAlign: 'center',
     },
     loadingCard: {
-        minHeight: 90,
+        minHeight: 64,
         alignItems: 'center',
         justifyContent: 'center',
         gap: 8,
-        padding: 16,
-        borderRadius: 12,
-        backgroundColor: '#fff',
+        paddingVertical: 12,
     },
     featuredCard: {
         overflow: 'hidden',
-        borderRadius: 14,
-        backgroundColor: '#fff',
+        borderRadius: 4,
     },
     featuredCover: {
         width: '100%',
-        height: 190,
+        height: 238,
         borderRadius: 0,
     },
     featuredInfo: {
-        paddingHorizontal: 14,
-        paddingVertical: 12,
+        paddingHorizontal: 2,
+        paddingVertical: 11,
         gap: 4,
     },
     featuredName: {
-        color: '#1f2937',
+        color: Palette.charcoal,
         fontSize: 17,
         fontWeight: '700',
     },

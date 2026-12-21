@@ -1,7 +1,13 @@
 
 import { MuralPhotoDraftPicker } from '@/components/mural-photo-draft';
+import { AuthRequired } from '@/components/auth-required';
 import { database } from '@/config/firebaseConfig';
+import { useAuth } from '@/contexts/auth-context';
 import { useMuralPhotoDraft } from '@/hooks/use-mural-photo-draft';
+import { AppButton } from '@/components/ui/app-button';
+import { Palette } from '@/constants/theme';
+import { reverseGeocodeCity } from '@/utils/cityGeocoding';
+import { parseCoordinateString } from '@/utils/geo';
 import * as Location from 'expo-location';
 import { Stack } from 'expo-router';
 import { push, ref } from 'firebase/database';
@@ -9,7 +15,6 @@ import { useEffect, useState } from 'react';
 import {
     ActivityIndicator,
     Alert,
-    Button,
     Platform,
     ScrollView,
     StyleSheet,
@@ -21,9 +26,9 @@ import {
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 
 const App = () => {
+    const { user, initializing: authInitializing, error: authError } = useAuth();
     const [name, setName] = useState('');
     const [artist, setArtist] = useState('');
-    const [category, setCategory] = useState('');
     const [description, setDescription] = useState('');
     const [address, setAddress] = useState('');
     const [coordinates, setCoordinates] = useState('');
@@ -126,6 +131,10 @@ const App = () => {
 
     // Menyimpan data mural
     const saveMural = async () => {
+        if (!user) {
+            Alert.alert('Login diperlukan', 'Masuk ke akun sebelum menambahkan mural.');
+            return;
+        }
         if (pendingMuralId) {
             await retryPendingPhotos();
             return;
@@ -134,7 +143,6 @@ const App = () => {
         if (
             !name.trim() ||
             !artist.trim() ||
-            !category.trim() ||
             !description.trim() ||
             !coordinates.trim() ||
             !condition.trim()
@@ -149,12 +157,31 @@ const App = () => {
         try {
             setSaving(true);
 
+            let cityMetadata: Awaited<ReturnType<typeof reverseGeocodeCity>> = null;
+            let cityGeocodingStatus: string | undefined;
+            const muralCoordinates = parseCoordinateString(coordinates.trim());
+            if (muralCoordinates && Platform.OS !== 'web') {
+                try {
+                    let permission = await Location.getForegroundPermissionsAsync();
+                    if (!permission.granted) {
+                        permission = await Location.requestForegroundPermissionsAsync();
+                    }
+                    if (permission.granted) {
+                        cityMetadata = await reverseGeocodeCity(muralCoordinates);
+                        if (!cityMetadata) {
+                            cityGeocodingStatus = 'unavailable';
+                        }
+                    }
+                } catch (error) {
+                    console.warn('Gagal memperoleh kota mural baru:', error);
+                }
+            }
+
             const muralsRef = ref(database, 'murals/');
 
             const newMuralRef = await push(muralsRef, {
                 name: name.trim(),
                 artist: artist.trim(),
-                category: category.trim(),
                 description: description.trim(),
                 address: address.trim(),
                 coordinates: coordinates.trim(),
@@ -162,13 +189,16 @@ const App = () => {
                 condition: condition.trim(),
                 imageUrl: '',
                 createdAt: new Date().toISOString(),
+                createdBy: user.uid,
+                uploaderName: user.displayName?.trim() || user.email || 'Pengguna',
+                ...(cityMetadata || {}),
+                ...(cityGeocodingStatus ? { cityGeocodingStatus } : {}),
             });
 
             console.log('Data mural tersimpan:', newMuralRef.key);
 
             setName('');
             setArtist('');
-            setCategory('');
             setDescription('');
             setAddress('');
             setCoordinates('');
@@ -244,8 +274,33 @@ const App = () => {
         }
     };
 
+    if (authInitializing) {
+        return (
+            <SafeAreaProvider style={{ flex: 1, backgroundColor: Palette.offWhite }}>
+                <SafeAreaView style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
+                    <ActivityIndicator size="large" color={Palette.charcoal} />
+                </SafeAreaView>
+            </SafeAreaProvider>
+        );
+    }
+
+    if (!user) {
+        return (
+            <SafeAreaProvider style={{ flex: 1, backgroundColor: Palette.offWhite }}>
+                <SafeAreaView style={{ flex: 1 }}>
+                    <Stack.Screen options={{ title: 'Input Mural' }} />
+                    <AuthRequired
+                        returnTo="/(tabs)/forminputlocation"
+                        title="Masuk untuk menambahkan mural"
+                        description={authError || 'Akun diperlukan untuk mengirim data mural baru.'}
+                    />
+                </SafeAreaView>
+            </SafeAreaProvider>
+        );
+    }
+
     return (
-        <SafeAreaProvider style={{ flex: 1, backgroundColor: 'white' }}>
+        <SafeAreaProvider style={{ flex: 1, backgroundColor: Palette.offWhite }}>
             <SafeAreaView style={{ flex: 1 }}>
                 <Stack.Screen options={{ title: 'Add Mural' }} />
 
@@ -271,14 +326,6 @@ const App = () => {
                         placeholder="Masukkan nama seniman"
                         value={artist}
                         onChangeText={setArtist}
-                    />
-
-                    <Text style={styles.inputTitle}>Kategori *</Text>
-                    <TextInput
-                        style={styles.input}
-                        placeholder="Contoh: Budaya, Lingkungan, Sosial"
-                        value={category}
-                        onChangeText={setCategory}
                     />
 
                     <Text style={styles.inputTitle}>Deskripsi *</Text>
@@ -321,11 +368,13 @@ const App = () => {
 
                     <View style={styles.button}>
                         {loading ? (
-                            <ActivityIndicator size="small" color="#007AFF" />
+                            <ActivityIndicator size="small" color={Palette.charcoal} />
                         ) : (
-                            <Button
+                            <AppButton
                                 title="Ambil Lokasi GPS"
-                                onPress={getCoordinates}
+                                icon="location-crosshairs"
+                                variant="secondary"
+                                onPress={() => void getCoordinates()}
                             />
                         )}
                     </View>
@@ -367,7 +416,7 @@ const App = () => {
                                     ]}
                                 >
                                     {photoDraft.isSaving ? (
-                                        <ActivityIndicator color="#fff" />
+                                        <ActivityIndicator color={Palette.charcoal} />
                                     ) : (
                                         <Text style={styles.retryButtonText}>Coba Simpan Foto Lagi</Text>
                                     )}
@@ -378,11 +427,11 @@ const App = () => {
 
                     <View style={styles.button}>
                         {saving || photoDraft.isSaving ? (
-                            <ActivityIndicator size="small" color="#007AFF" />
+                            <ActivityIndicator size="small" color={Palette.charcoal} />
                         ) : (
-                            <Button
+                            <AppButton
                                 title={pendingMuralId ? 'Foto Menunggu Disimpan' : 'Simpan Data Mural'}
-                                onPress={saveMural}
+                                onPress={() => void saveMural()}
                                 disabled={Boolean(pendingMuralId)}
                             />
                         )}
@@ -395,37 +444,45 @@ const App = () => {
 
 const styles = StyleSheet.create({
     scrollContent: {
-        paddingBottom: 30,
+        paddingHorizontal: 4,
+        paddingBottom: 36,
     },
     sectionTitle: {
         fontSize: 18,
-        fontWeight: 'bold',
+        fontWeight: '700',
         marginHorizontal: 12,
         marginTop: 22,
         marginBottom: 5,
+        color: Palette.charcoal,
     },
     inputTitle: {
         marginLeft: 12,
         marginTop: 12,
         fontSize: 15,
         fontWeight: '600',
+        color: Palette.charcoal,
     },
     input: {
-        height: 45,
-        margin: 12,
-        borderWidth: 1,
-        padding: 10,
-        borderRadius: 6,
-        borderColor: '#cccccc',
+        height: 48,
+        marginHorizontal: 12,
+        marginTop: 6,
+        paddingHorizontal: 2,
+        borderBottomWidth: StyleSheet.hairlineWidth,
+        borderColor: Palette.border,
+        backgroundColor: 'transparent',
+        color: Palette.charcoal,
     },
     textInput: {
-        padding: 10,
-        borderWidth: 1,
-        margin: 12,
-        borderRadius: 6,
+        paddingHorizontal: 2,
+        paddingVertical: 10,
+        marginHorizontal: 12,
+        marginTop: 6,
+        borderBottomWidth: StyleSheet.hairlineWidth,
         height: 100,
         textAlignVertical: 'top',
-        borderColor: '#cccccc',
+        borderColor: Palette.border,
+        backgroundColor: 'transparent',
+        color: Palette.charcoal,
     },
     button: {
         margin: 12,
@@ -436,27 +493,25 @@ const styles = StyleSheet.create({
     },
     pendingUpload: {
         margin: 12,
-        padding: 14,
-        borderWidth: 1,
-        borderColor: '#d1d5db',
-        borderRadius: 8,
-        backgroundColor: '#f7f7f7',
+        paddingVertical: 12,
+        borderBottomWidth: StyleSheet.hairlineWidth,
+        borderBottomColor: Palette.border,
     },
     pendingText: {
-        color: '#374151',
+        color: Palette.textMuted,
         fontSize: 14,
     },
     retryButton: {
         minHeight: 44,
         marginTop: 12,
         paddingHorizontal: 14,
-        borderRadius: 8,
+        borderRadius: 6,
         alignItems: 'center',
         justifyContent: 'center',
-        backgroundColor: '#0275d8',
+        backgroundColor: Palette.charcoal,
     },
     retryButtonText: {
-        color: '#fff',
+        color: Palette.surface,
         fontWeight: '600',
     },
     disabledButton: {

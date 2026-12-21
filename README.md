@@ -25,6 +25,14 @@ In the output, you'll find options to open the app in a
 
 You can start developing by editing the files inside the **src/app** directory. This project uses [file-based routing](https://docs.expo.dev/router/introduction).
 
+## Firebase account setup
+
+- Enable **Email/Password** in Firebase Console under Authentication sign-in providers.
+- Native auth sessions are persisted with AsyncStorage. Guest users can still browse murals, details, and the map.
+- Bookmarks are stored at `users/{uid}/bookmarks/{muralId}`. New bookmarks also store a timestamp at `users/{uid}/bookmarkTimes/{muralId}` so the profile can show recently saved murals; existing bookmarks without a timestamp fall back to the mural's `createdAt`.
+- New murals store `createdBy` and `uploaderName` from the signed-in Firebase Auth user.
+- No Realtime Database Rules file is tracked in this repository. The app's login checks are a user-interface gate only; configure and deploy rules that keep mural writes authenticated, validate the original uploader UID, and limit bookmark and bookmark-time access to `auth.uid` before production use.
+
 ## Get a fresh project
 
 When you're ready, run:

@@ -4,6 +4,10 @@ import {
     useMuralPhotoCollection,
 } from '@/components/mural-photo-gallery';
 import { database } from '@/config/firebaseConfig';
+import { MuralBookmarkButton } from '@/components/mural-bookmark-button';
+import { AppButton } from '@/components/ui/app-button';
+import { useAuth } from '@/contexts/auth-context';
+import { Fonts, Palette } from '@/constants/theme';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { get, ref } from 'firebase/database';
 import { useEffect, useState } from 'react';
@@ -20,13 +24,13 @@ import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 type MuralDetails = {
     name: string;
     artist: string;
-    category: string;
     description: string;
     address: string;
     coordinates: string;
     accuracy: string;
     condition: string;
     imageUrl: string;
+    uploaderName: string;
 };
 
 type LoadStatus = 'loading' | 'ready' | 'not-found' | 'error';
@@ -45,6 +49,7 @@ function DetailRow({ label, value }: { label: string; value: string }) {
 
 export default function MuralDetailScreen() {
     const router = useRouter();
+    const { user, initializing: authInitializing } = useAuth();
     const params = useLocalSearchParams();
     const muralId = Array.isArray(params.id) ? params.id[0] : params.id;
     const [mural, setMural] = useState<MuralDetails | null>(null);
@@ -81,13 +86,13 @@ export default function MuralDetailScreen() {
                 setMural({
                     name: asText(record.name),
                     artist: asText(record.artist),
-                    category: asText(record.category),
                     description: asText(record.description),
                     address: asText(record.address),
                     coordinates: asText(record.coordinates),
                     accuracy: asText(record.accuracy),
                     condition: asText(record.condition),
                     imageUrl: asText(record.imageUrl),
+                    uploaderName: asText(record.uploaderName),
                 });
                 setStatus('ready');
             } catch (error) {
@@ -116,25 +121,36 @@ export default function MuralDetailScreen() {
                 >
                     <Text style={styles.backText}>Kembali</Text>
                 </TouchableOpacity>
-                <TouchableOpacity
-                    accessibilityRole="button"
-                    disabled={!muralId}
-                    onPress={() => {
-                        if (muralId) {
-                            router.push({
-                                pathname: '/formeditlocation',
-                                params: { id: muralId },
-                            });
-                        }
-                    }}
-                    style={styles.editButton}
-                >
-                    <Text style={styles.editButtonText}>Edit Data Mural</Text>
-                </TouchableOpacity>
+                {mural && muralId ? (
+                    <View style={styles.topActions}>
+                        <MuralBookmarkButton
+                            muralId={muralId}
+                            returnTo={`/muraldetail?id=${encodeURIComponent(muralId)}`}
+                        />
+                        <AppButton
+                            disabled={authInitializing}
+                            variant="primary"
+                            icon="pen-to-square"
+                            title={user ? 'Edit mural' : 'Masuk untuk mengedit'}
+                            onPress={() => {
+                                const returnTo = `/formeditlocation?id=${encodeURIComponent(muralId)}`;
+                                if (!user) {
+                                    router.push({ pathname: '/login', params: { next: returnTo } });
+                                    return;
+                                }
+                                router.push({
+                                    pathname: '/formeditlocation',
+                                    params: { id: muralId },
+                                });
+                            }}
+                            style={styles.editButton}
+                        />
+                    </View>
+                ) : null}
 
                 {status === 'loading' ? (
                     <View style={styles.stateContainer}>
-                        <ActivityIndicator size="large" color="#0275d8" />
+                        <ActivityIndicator size="large" color={Palette.charcoal} />
                         <Text style={styles.stateText}>Memuat detail mural...</Text>
                     </View>
                 ) : status === 'not-found' ? (
@@ -155,8 +171,10 @@ export default function MuralDetailScreen() {
                         />
 
                         <Text style={styles.name}>{mural.name || 'Tanpa nama'}</Text>
+                        {mural.uploaderName ? (
+                            <Text style={styles.uploader}>Diunggah oleh {mural.uploaderName}</Text>
+                        ) : null}
                         <DetailRow label="Seniman" value={mural.artist} />
-                        <DetailRow label="Kategori" value={mural.category} />
                         <DetailRow label="Deskripsi" value={mural.description} />
                         <DetailRow label="Alamat" value={mural.address} />
                         <DetailRow label="Koordinat" value={mural.coordinates} />
@@ -177,7 +195,7 @@ export default function MuralDetailScreen() {
 const styles = StyleSheet.create({
     screen: {
         flex: 1,
-        backgroundColor: '#fff',
+        backgroundColor: Palette.offWhite,
     },
     backButton: {
         alignSelf: 'flex-start',
@@ -185,22 +203,23 @@ const styles = StyleSheet.create({
         paddingVertical: 12,
     },
     backText: {
-        color: '#0275d8',
+        color: Palette.charcoal,
         fontSize: 16,
         fontWeight: '600',
     },
-    editButton: {
-        alignSelf: 'flex-end',
+    topActions: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'flex-end',
+        gap: 8,
         marginHorizontal: 16,
         marginBottom: 8,
-        paddingHorizontal: 14,
-        paddingVertical: 10,
-        borderRadius: 8,
-        backgroundColor: '#0275d8',
     },
-    editButtonText: {
-        color: '#fff',
-        fontWeight: '600',
+    editButton: {
+        minHeight: 44,
+        justifyContent: 'center',
+        paddingHorizontal: 14,
+        borderRadius: 8,
     },
     stateContainer: {
         flex: 1,
@@ -209,7 +228,7 @@ const styles = StyleSheet.create({
         padding: 24,
     },
     stateText: {
-        color: '#333',
+        color: Palette.charcoal,
         fontSize: 16,
         textAlign: 'center',
         marginTop: 10,
@@ -222,30 +241,36 @@ const styles = StyleSheet.create({
         marginTop: 24,
     },
     sectionTitle: {
-        color: '#111827',
+        color: Palette.charcoal,
         fontSize: 20,
         fontWeight: 'bold',
         marginBottom: 12,
     },
     name: {
-        color: '#111827',
-        fontSize: 24,
+        color: Palette.charcoal,
+        fontFamily: Fonts?.serif,
+        fontSize: 28,
         fontWeight: 'bold',
         marginBottom: 10,
+    },
+    uploader: {
+        marginBottom: 12,
+        color: Palette.textMuted,
+        fontSize: 14,
     },
     detailRow: {
         paddingVertical: 10,
         borderBottomWidth: StyleSheet.hairlineWidth,
-        borderBottomColor: '#d1d5db',
+        borderBottomColor: Palette.border,
     },
     label: {
-        color: '#4b5563',
+        color: Palette.textMuted,
         fontSize: 14,
         fontWeight: '600',
         marginBottom: 4,
     },
     value: {
-        color: '#111827',
+        color: Palette.charcoal,
         fontSize: 16,
         lineHeight: 22,
     },

@@ -1,4 +1,5 @@
 import { database } from '@/config/firebaseConfig';
+import { Palette } from '@/constants/theme';
 import {
     getMuralCoverPhoto,
     loadMuralPhotoPayload,
@@ -219,7 +220,7 @@ export function MuralPhotoCover({
             ) : collection.status === 'loading' || !collection.coverLoaded || (
                 cover && collection.loadingPayloads.has(cover.id)
             ) ? (
-                <ActivityIndicator color="#0275d8" />
+                <ActivityIndicator color={Palette.charcoal} />
             ) : (
                 <View style={styles.placeholder}>
                     <Text style={styles.placeholderTitle}>Foto Mural</Text>
@@ -270,7 +271,7 @@ function PhotoCard({
                         onError={() => setImageFailed(true)}
                     />
                 ) : loading ? (
-                    <ActivityIndicator color="#0275d8" />
+                    <ActivityIndicator color={Palette.charcoal} />
                 ) : hasError ? (
                     <Text style={styles.message}>Foto gagal dimuat.</Text>
                 ) : imageFailed ? (
@@ -328,7 +329,7 @@ export function MuralPhotoGallery({
     if (collection.status === 'loading') {
         return (
             <View style={styles.galleryState}>
-                <ActivityIndicator color="#0275d8" />
+                <ActivityIndicator color={Palette.charcoal} />
                 <Text style={styles.message}>Memuat galeri...</Text>
             </View>
         );
@@ -429,7 +430,7 @@ export function MuralCoverThumbnail({
             {uri ? (
                 <Image source={{ uri }} style={styles.thumbnail} contentFit="cover" />
             ) : loading ? (
-                <ActivityIndicator size="small" color="#0275d8" />
+                <ActivityIndicator size="small" color={Palette.charcoal} />
             ) : (
                 <Text style={styles.thumbnailPlaceholder}>Foto</Text>
             )}
@@ -441,11 +442,11 @@ const styles = StyleSheet.create({
     coverContainer: {
         height: 220,
         marginBottom: 18,
-        borderRadius: 10,
+        borderRadius: 3,
         overflow: 'hidden',
         alignItems: 'center',
         justifyContent: 'center',
-        backgroundColor: '#e8edf2',
+        backgroundColor: Palette.offWhite,
     },
     coverImage: {
         width: '100%',
@@ -458,12 +459,12 @@ const styles = StyleSheet.create({
         padding: 20,
     },
     placeholderTitle: {
-        color: '#4b5563',
+        color: Palette.charcoal,
         fontSize: 18,
         fontWeight: '600',
     },
     placeholderText: {
-        color: '#6b7280',
+        color: Palette.textMuted,
         fontSize: 14,
         marginTop: 6,
         textAlign: 'center',
@@ -475,57 +476,55 @@ const styles = StyleSheet.create({
     empty: {
         alignItems: 'center',
         padding: 24,
-        borderRadius: 8,
-        backgroundColor: '#e8edf2',
+        borderRadius: 3,
+        backgroundColor: Palette.offWhite,
     },
     photoCard: {
         width: 220,
         marginRight: 12,
-        padding: 10,
-        borderWidth: 1,
-        borderColor: '#d1d5db',
-        borderRadius: 10,
-        backgroundColor: '#fff',
+        paddingVertical: 10,
+        borderBottomWidth: StyleSheet.hairlineWidth,
+        borderBottomColor: Palette.border,
     },
     photoImageContainer: {
         width: '100%',
         height: 160,
         alignItems: 'center',
         justifyContent: 'center',
-        borderRadius: 6,
+        borderRadius: 3,
         overflow: 'hidden',
-        backgroundColor: '#e8edf2',
+        backgroundColor: Palette.offWhite,
     },
     photoImage: {
         width: '100%',
         height: '100%',
     },
     caption: {
-        color: '#111827',
+        color: Palette.charcoal,
         fontSize: 15,
         fontWeight: '600',
         marginTop: 8,
     },
     message: {
-        color: '#6b7280',
+        color: Palette.textMuted,
         fontSize: 14,
         textAlign: 'center',
         padding: 12,
     },
     coverSelected: {
-        color: '#047857',
+        color: Palette.yellowOrange,
         fontSize: 13,
         fontWeight: '700',
         paddingVertical: 8,
     },
     coverAction: {
-        color: '#0275d8',
+        color: Palette.charcoal,
         fontSize: 13,
         fontWeight: '600',
         paddingVertical: 8,
     },
     retryText: {
-        color: '#0275d8',
+        color: Palette.charcoal,
         fontSize: 14,
         fontWeight: '600',
         padding: 10,
@@ -533,18 +532,18 @@ const styles = StyleSheet.create({
     thumbnailContainer: {
         width: 76,
         height: 76,
-        borderRadius: 8,
+        borderRadius: 3,
         overflow: 'hidden',
         alignItems: 'center',
         justifyContent: 'center',
-        backgroundColor: '#e8edf2',
+        backgroundColor: Palette.offWhite,
     },
     thumbnail: {
         width: '100%',
         height: '100%',
     },
     thumbnailPlaceholder: {
-        color: '#6b7280',
+        color: Palette.textMuted,
         fontSize: 12,
     },
 });

@@ -1,4 +1,6 @@
 import { AnimatedSplashOverlay } from '@/components/animated-icon';
+import { AuthProvider } from '@/contexts/auth-context';
+import { BookmarkProvider } from '@/contexts/bookmark-context';
 import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { useColorScheme } from 'react-native';
@@ -12,12 +14,19 @@ export const unstable_settings = {
 export default function RootLayout() {
   const colorScheme = useColorScheme();
   return (
-    <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
-      <AnimatedSplashOverlay />
-      <Stack>
-        <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-        <Stack.Screen name="formeditlocation" options={{ title: 'Form Edit Location' }} />
-      </Stack>
-    </ThemeProvider>
+    <AuthProvider>
+      <BookmarkProvider>
+        <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
+          <AnimatedSplashOverlay />
+          <Stack>
+            <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+            <Stack.Screen name="formeditlocation" options={{ title: 'Form Edit Location' }} />
+            <Stack.Screen name="login" options={{ title: 'Akun', presentation: 'modal' }} />
+            <Stack.Screen name="bookmarks" options={{ title: 'Bookmark' }} />
+            <Stack.Screen name="profile" options={{ title: 'Profil' }} />
+          </Stack>
+        </ThemeProvider>
+      </BookmarkProvider>
+    </AuthProvider>
   );
 }

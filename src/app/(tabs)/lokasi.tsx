@@ -7,11 +7,14 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { database as db } from '@/config/firebaseConfig';
+import { MuralBookmarkButton } from '@/components/mural-bookmark-button';
 import { MuralCoverThumbnail } from '@/components/mural-photo-gallery';
+import { useAuth } from '@/contexts/auth-context';
 import { useForegroundLocation } from '@/hooks/use-foreground-location';
+import { Fonts, Palette } from '@/constants/theme';
 import FontAwesome6 from '@expo/vector-icons/FontAwesome6';
 import { onValue, ref, update } from 'firebase/database';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import {
     calculateDistanceMeters,
     formatDistance,
@@ -26,11 +29,12 @@ type Mural = {
     id: string;
     name: string;
     artist: string;
-    category: string;
     condition: string;
     address: string;
     imageUrl: string;
     coordinates: GeoPoint | null;
+    cityKey: string;
+    cityName: string;
 };
 
 type MuralSection = {
@@ -40,7 +44,7 @@ type MuralWithDistance = Mural & { distanceMeters: number | null };
 
 const normalizeFilterValue = (value: string) => value.trim().toLowerCase();
 
-function getFilterOptions(murals: Mural[], field: 'category' | 'condition') {
+function getFilterOptions(murals: Mural[], field: 'condition') {
     const options = new Map<string, string>();
     murals.forEach(mural => {
         const value = mural[field].trim();
@@ -58,17 +62,27 @@ export default function LokasiScreen() {
     const [refreshing, setRefreshing] = useState(false);
     const [loadError, setLoadError] = useState('');
     const [searchText, setSearchText] = useState('');
-    const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
     const [selectedCondition, setSelectedCondition] = useState<string | null>(null);
+    const [selectedCityKey, setSelectedCityKey] = useState<string | null>(null);
+    const [selectedCityName, setSelectedCityName] = useState('');
     const [selectedRadius, setSelectedRadius] = useState<number | null>(null);
     const [sortNearest, setSortNearest] = useState(true);
     const router = useRouter();
+    const params = useLocalSearchParams<{ cityKey?: string | string[]; cityName?: string | string[] }>();
+    const requestedCityKey = Array.isArray(params.cityKey) ? params.cityKey[0] : params.cityKey;
+    const requestedCityName = Array.isArray(params.cityName) ? params.cityName[0] : params.cityName;
+    const { user } = useAuth();
     const {
         location: userLocation,
         loading: locationLoading,
         error: locationError,
         requestLocation,
     } = useForegroundLocation();
+
+    useEffect(() => {
+        setSelectedCityKey(requestedCityKey || null);
+        setSelectedCityName(requestedCityName || '');
+    }, [requestedCityKey, requestedCityName]);
 
     useEffect(() => {
         const muralsRef = ref(db, 'murals/');
@@ -88,11 +102,12 @@ export default function LokasiScreen() {
                             id,
                             name: asText(mural.name),
                             artist: asText(mural.artist),
-                            category: asText(mural.category),
                             condition: asText(mural.condition),
                             address: asText(mural.address),
                             imageUrl: asText(mural.imageUrl),
                             coordinates: parseCoordinateString(mural.coordinates),
+                            cityKey: asText(mural.cityKey),
+                            cityName: asText(mural.cityName),
                         };
                     })
                     : [];
@@ -116,10 +131,6 @@ export default function LokasiScreen() {
         setTimeout(() => setRefreshing(false), 1000);
     }, []);
 
-    const categoryOptions = useMemo(
-        () => getFilterOptions(murals, 'category'),
-        [murals]
-    );
     const conditionOptions = useMemo(
         () => getFilterOptions(murals, 'condition'),
         [murals]
@@ -137,8 +148,8 @@ export default function LokasiScreen() {
         const query = normalizeFilterValue(searchText);
         const results = muralsWithDistances.filter(mural =>
             mural.name.toLowerCase().includes(query)
-            && (!selectedCategory || normalizeFilterValue(mural.category) === selectedCategory)
             && (!selectedCondition || normalizeFilterValue(mural.condition) === selectedCondition)
+            && (!selectedCityKey || mural.cityKey === selectedCityKey)
             && (
                 selectedRadius === null ||
                 (
@@ -162,8 +173,8 @@ export default function LokasiScreen() {
     }, [
         muralsWithDistances,
         searchText,
-        selectedCategory,
         selectedCondition,
+        selectedCityKey,
         selectedRadius,
         sortNearest,
         userLocation,
@@ -172,7 +183,7 @@ export default function LokasiScreen() {
         ? [{ data: filteredMurals }]
         : [];
     const hasActiveFilters = Boolean(
-        searchText.trim() || selectedCategory || selectedCondition || selectedRadius !== null
+        searchText.trim() || selectedCondition || selectedCityKey || selectedRadius !== null
     );
 
     const handleRequestLocation = async () => {
@@ -183,6 +194,10 @@ export default function LokasiScreen() {
     };
 
     const handleDelete = (id: string) => {
+        if (!user) {
+            router.push({ pathname: '/login', params: { next: '/(tabs)/lokasi' } });
+            return;
+        }
         Alert.alert('Hapus Mural', 'Apakah Anda yakin ingin menghapus mural ini?', [
             { text: 'Batal', style: 'cancel' },
             {
@@ -206,6 +221,13 @@ export default function LokasiScreen() {
     };
 
     const handleEdit = (id: string) => {
+        if (!user) {
+            router.push({
+                pathname: '/login',
+                params: { next: `/formeditlocation?id=${encodeURIComponent(id)}` },
+            });
+            return;
+        }
         router.push({
             pathname: '/formeditlocation',
             params: { id },
@@ -248,13 +270,13 @@ export default function LokasiScreen() {
                         name="magnifying-glass"
                         size={15}
                         iconStyle="solid"
-                        color="#64748b"
+                        color={Palette.textMuted}
                     />
                     <TextInput
                         accessibilityLabel="Cari nama mural"
                         style={styles.searchInput}
                         placeholder="Cari nama mural"
-                        placeholderTextColor="#8491a3"
+                        placeholderTextColor={Palette.textMuted}
                         value={searchText}
                         onChangeText={setSearchText}
                         autoCapitalize="none"
@@ -267,9 +289,11 @@ export default function LokasiScreen() {
                         disabled={!hasActiveFilters}
                         onPress={() => {
                             setSearchText('');
-                            setSelectedCategory(null);
                             setSelectedCondition(null);
+                            setSelectedCityKey(null);
+                            setSelectedCityName('');
                             setSelectedRadius(null);
+                            router.replace('/(tabs)/lokasi');
                         }}
                         style={[
                             styles.resetButton,
@@ -280,64 +304,26 @@ export default function LokasiScreen() {
                             name="rotate-left"
                             size={15}
                             iconStyle="solid"
-                            color={hasActiveFilters ? '#0275d8' : '#9aa5b1'}
+                            color={hasActiveFilters ? Palette.charcoal : Palette.textMuted}
                         />
                     </TouchableOpacity>
                 </View>
 
-                <View style={styles.filterRow}>
-                    <View style={styles.filterGroup}>
-                        <ThemedText style={styles.filterLabel}>Kategori</ThemedText>
-                        <ScrollView
-                            horizontal
-                            showsHorizontalScrollIndicator={false}
-                            contentContainerStyle={styles.chipRow}
-                        >
-                            <TouchableOpacity
-                                accessibilityRole="button"
-                                accessibilityState={{ selected: selectedCategory === null }}
-                                onPress={() => setSelectedCategory(null)}
-                                style={[
-                                    styles.filterChip,
-                                    selectedCategory === null && styles.filterChipSelected,
-                                ]}
-                            >
-                                <ThemedText
-                                    style={[
-                                        styles.filterChipText,
-                                        selectedCategory === null && styles.filterChipTextSelected,
-                                    ]}
-                                >
-                                    Semua
-                                </ThemedText>
-                            </TouchableOpacity>
-                            {categoryOptions.map(option => {
-                                const selected = selectedCategory === option.value;
-                                return (
-                                    <TouchableOpacity
-                                        key={option.value}
-                                        accessibilityRole="button"
-                                        accessibilityState={{ selected }}
-                                        onPress={() => setSelectedCategory(option.value)}
-                                        style={[
-                                            styles.filterChip,
-                                            selected && styles.filterChipSelected,
-                                        ]}
-                                    >
-                                        <ThemedText
-                                            style={[
-                                                styles.filterChipText,
-                                                selected && styles.filterChipTextSelected,
-                                            ]}
-                                            numberOfLines={1}
-                                        >
-                                            {option.label}
-                                        </ThemedText>
-                                    </TouchableOpacity>
-                                );
-                            })}
-                        </ScrollView>
+                {selectedCityKey ? (
+                    <View style={styles.selectedCity}>
+                        <FontAwesome6
+                            name="location-dot"
+                            size={13}
+                            iconStyle="solid"
+                            color={Palette.pink}
+                        />
+                        <ThemedText style={styles.selectedCityText}>
+                            Kota: {selectedCityName || 'Dipilih'}
+                        </ThemedText>
                     </View>
+                ) : null}
+
+                <View style={styles.filterRow}>
                     <View style={styles.filterGroup}>
                         <ThemedText style={styles.filterLabel}>Kondisi</ThemedText>
                         <ScrollView
@@ -401,13 +387,13 @@ export default function LokasiScreen() {
                         style={styles.locationButton}
                     >
                         {locationLoading ? (
-                            <ActivityIndicator size="small" color="#1768ac" />
+                            <ActivityIndicator size="small" color={Palette.charcoal} />
                         ) : (
                             <FontAwesome6
                                 name="location-crosshairs"
                                 size={14}
                                 iconStyle="solid"
-                                color="#1768ac"
+                                color={Palette.charcoal}
                             />
                         )}
                         <ThemedText style={styles.locationButtonText}>
@@ -429,7 +415,7 @@ export default function LokasiScreen() {
                             name="sort"
                             size={14}
                             iconStyle="solid"
-                            color={sortNearest && userLocation ? '#fff' : '#526579'}
+                            color={sortNearest && userLocation ? Palette.charcoal : Palette.textMuted}
                         />
                         <ThemedText
                             style={[
@@ -519,9 +505,6 @@ export default function LokasiScreen() {
                                         Seniman: {item.artist || '-'}
                                     </ThemedText>
                                     <ThemedText style={styles.itemData}>
-                                        Kategori: {item.category || '-'}
-                                    </ThemedText>
-                                    <ThemedText style={styles.itemData}>
                                         Kondisi: {item.condition || '-'}
                                     </ThemedText>
                                     <ThemedText style={styles.itemData}>
@@ -538,15 +521,19 @@ export default function LokasiScreen() {
                                 </TouchableOpacity>
 
                                 <View style={styles.viewButton}>
+                                    <MuralBookmarkButton
+                                        muralId={item.id}
+                                        returnTo="/(tabs)/lokasi"
+                                    />
                                     <TouchableOpacity
                                         onPress={() => handleDelete(item.id)}
                                         style={styles.deleteButton}
                                     >
                                         <FontAwesome6
                                             name="trash"
-                                            size={24}
+                                            size={18}
                                             iconStyle="solid"
-                                            color="#f00"
+                                            color={Palette.danger}
                                         />
                                     </TouchableOpacity>
                                     <TouchableOpacity
@@ -555,9 +542,9 @@ export default function LokasiScreen() {
                                     >
                                         <FontAwesome6
                                             name="pencil"
-                                            size={24}
+                                            size={18}
                                             iconStyle="solid"
-                                            color="#ffa500ff"
+                                            color={Palette.softYellow}
                                         />
                                     </TouchableOpacity>
                                 </View>
@@ -585,7 +572,7 @@ export default function LokasiScreen() {
 const styles = StyleSheet.create({
     container: {
         flex: 1,
-        backgroundColor: 'rgb(227, 232, 238)'
+        backgroundColor: Palette.offWhite
     },
     loadingContainer: {
         flex: 1,
@@ -596,13 +583,30 @@ const styles = StyleSheet.create({
         marginHorizontal: 15,
         marginTop: 12,
         marginBottom: 8,
-        fontSize: 24,
+        fontFamily: Fonts?.serif,
+        fontSize: 26,
         fontWeight: '700',
-        color: '#263445',
+        color: Palette.charcoal,
     },
     filterPanel: {
         paddingHorizontal: 15,
         paddingBottom: 8,
+    },
+    selectedCity: {
+        minHeight: 32,
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 7,
+        marginTop: 8,
+        paddingHorizontal: 10,
+        alignSelf: 'flex-start',
+        borderRadius: 5,
+        backgroundColor: Palette.pinkSoft,
+    },
+    selectedCityText: {
+        color: Palette.charcoal,
+        fontSize: 12,
+        fontWeight: '600',
     },
     searchField: {
         height: 46,
@@ -611,9 +615,9 @@ const styles = StyleSheet.create({
         paddingLeft: 13,
         paddingRight: 5,
         borderWidth: 1,
-        borderColor: '#b8c5d6',
-        borderRadius: 9,
-        backgroundColor: '#fff',
+        borderColor: Palette.border,
+        borderRadius: 12,
+        backgroundColor: Palette.surface,
     },
     searchInput: {
         flex: 1,
@@ -622,7 +626,7 @@ const styles = StyleSheet.create({
         paddingVertical: 0,
         borderWidth: 0,
         backgroundColor: 'transparent',
-        color: '#111827',
+        color: Palette.charcoal,
         fontSize: 15,
     },
     resetButton: {
@@ -630,8 +634,8 @@ const styles = StyleSheet.create({
         height: 34,
         alignItems: 'center',
         justifyContent: 'center',
-        borderRadius: 17,
-        backgroundColor: '#eef5fc',
+        borderRadius: 8,
+        backgroundColor: 'transparent',
     },
     resetButtonDisabled: {
         backgroundColor: 'transparent',
@@ -649,7 +653,7 @@ const styles = StyleSheet.create({
         marginBottom: 4,
         fontSize: 12,
         fontWeight: '600',
-        color: '#465568',
+        color: Palette.textMuted,
     },
     chipRow: {
         alignItems: 'center',
@@ -660,20 +664,20 @@ const styles = StyleSheet.create({
         paddingHorizontal: 9,
         marginRight: 5,
         borderWidth: 1,
-        borderColor: '#aebbd0',
-        borderRadius: 15,
-        backgroundColor: '#fff',
+        borderColor: Palette.border,
+        borderRadius: 8,
+        backgroundColor: Palette.surface,
     },
     filterChipSelected: {
-        borderColor: '#0275d8',
-        backgroundColor: '#0275d8',
+        borderColor: Palette.charcoal,
+        backgroundColor: Palette.charcoal,
     },
     filterChipText: {
         fontSize: 12,
-        color: '#263445',
+        color: Palette.charcoal,
     },
     filterChipTextSelected: {
-        color: '#fff',
+        color: Palette.surface,
         fontWeight: '600',
     },
     proximityActions: {
@@ -689,13 +693,13 @@ const styles = StyleSheet.create({
         justifyContent: 'center',
         paddingHorizontal: 10,
         borderWidth: 1,
-        borderColor: '#c9dced',
-        borderRadius: 9,
-        backgroundColor: '#f5f9fd',
+        borderColor: Palette.border,
+        borderRadius: 8,
+        backgroundColor: Palette.surface,
         gap: 6,
     },
     locationButtonText: {
-        color: '#1768ac',
+        color: Palette.charcoal,
         fontSize: 12,
         fontWeight: '600',
     },
@@ -706,22 +710,22 @@ const styles = StyleSheet.create({
         justifyContent: 'center',
         paddingHorizontal: 10,
         borderWidth: 1,
-        borderColor: '#cbd5e1',
+        borderColor: Palette.border,
         borderRadius: 9,
-        backgroundColor: '#fff',
+        backgroundColor: Palette.surface,
         gap: 6,
     },
     sortButtonSelected: {
-        borderColor: '#1768ac',
-        backgroundColor: '#1768ac',
+        borderColor: Palette.charcoal,
+        backgroundColor: Palette.charcoal,
     },
     sortButtonText: {
-        color: '#526579',
+        color: Palette.textMuted,
         fontSize: 12,
         fontWeight: '600',
     },
     sortButtonTextSelected: {
-        color: '#fff',
+        color: Palette.surface,
     },
     radiusRow: {
         alignItems: 'center',
@@ -733,20 +737,20 @@ const styles = StyleSheet.create({
         justifyContent: 'center',
         paddingHorizontal: 10,
         borderWidth: 1,
-        borderColor: '#aebbd0',
-        borderRadius: 15,
-        backgroundColor: '#fff',
+        borderColor: Palette.border,
+        borderRadius: 8,
+        backgroundColor: Palette.surface,
     },
     radiusChipSelected: {
-        borderColor: '#0275d8',
-        backgroundColor: '#0275d8',
+        borderColor: Palette.charcoal,
+        backgroundColor: Palette.charcoal,
     },
     radiusChipText: {
-        color: '#263445',
+        color: Palette.charcoal,
         fontSize: 12,
     },
     radiusChipTextSelected: {
-        color: '#fff',
+        color: Palette.surface,
         fontWeight: '600',
     },
     disabledControl: {
@@ -754,7 +758,7 @@ const styles = StyleSheet.create({
     },
     locationNotice: {
         marginTop: 6,
-        color: '#68778a',
+        color: Palette.textMuted,
         fontSize: 11,
         lineHeight: 15,
     },
@@ -765,14 +769,14 @@ const styles = StyleSheet.create({
         marginTop: 4,
     },
     resultCount: {
-        color: '#374151',
+        color: Palette.charcoal,
         fontSize: 12,
     },
     emptyContainer: {
         flex: 1,
         justifyContent: 'center',
         alignItems: 'center',
-        backgroundColor: 'rgb(227, 232, 238)'
+        backgroundColor: Palette.offWhite
     },
     viewItem: {
         width: '100%'
@@ -781,41 +785,43 @@ const styles = StyleSheet.create({
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'space-between',
-        backgroundColor: 'rgb(177, 200, 248)',
-        padding: 15,
-        marginVertical: 8,
+        backgroundColor: 'transparent',
+        borderBottomWidth: StyleSheet.hairlineWidth,
+        borderBottomColor: Palette.border,
+        paddingVertical: 10,
         marginHorizontal: 15,
-        borderRadius: 12
+        borderRadius: 0
     },
     itemContent: {
         flex: 1,
         marginRight: 10
     },
     thumbnail: {
-        width: 76,
-        height: 76,
+        width: 88,
+        height: 104,
         marginRight: 12,
+        borderRadius: 3,
     },
     itemName: {
         fontSize: 18,
         fontWeight: 'bold',
-        color: '#000'
+        color: Palette.charcoal
     },
     itemData: {
         fontSize: 14,
-        color: '#000'
+        color: Palette.textMuted
     },
     itemDistance: {
         marginTop: 2,
         fontSize: 13,
         fontWeight: '700',
-        color: '#1768ac',
+        color: Palette.yellowOrange,
     },
     detailLink: {
         marginTop: 5,
         fontSize: 13,
         fontWeight: '600',
-        color: '#0275d8',
+        color: Palette.charcoal,
     },
     deleteButton: {
         width: 45,

@@ -1,4 +1,5 @@
 import { MuralCoverThumbnail } from '@/components/mural-photo-gallery';
+import { Palette } from '@/constants/theme';
 import { database } from '@/config/firebaseConfig';
 import { useForegroundLocation } from '@/hooks/use-foreground-location';
 import { calculateDistanceMeters, formatDistance, parseCoordinateString } from '@/utils/geo';
@@ -26,7 +27,6 @@ type MapMarker = {
     id: string;
     name: string;
     artist: string;
-    category: string;
     condition: string;
     address: string;
     imageUrl: string;
@@ -34,7 +34,7 @@ type MapMarker = {
     longitude: number;
 };
 
-type FilterMenu = 'category' | 'condition' | 'radius' | null;
+type FilterMenu = 'condition' | 'radius' | null;
 type FilterOption = { value: string; label: string };
 type MapMarkerWithDistance = MapMarker & { distanceMeters: number | null };
 
@@ -45,7 +45,7 @@ const normalize = (value: string) => value.trim().toLowerCase();
 
 function getFilterOptions(
     markers: MapMarker[],
-    field: 'category' | 'condition'
+    field: 'condition'
 ): FilterOption[] {
     const options = new Map<string, string>();
     markers.forEach(marker => {
@@ -83,7 +83,7 @@ function FilterButton({
                 name={expanded ? 'chevron-up' : 'chevron-down'}
                 size={11}
                 iconStyle="solid"
-                color={active ? '#1768ac' : '#64748b'}
+                color={active ? Palette.surface : Palette.textMuted}
             />
         </TouchableOpacity>
     );
@@ -107,7 +107,6 @@ export default function MapScreen() {
     const [mapReady, setMapReady] = useState(false);
     const [searchText, setSearchText] = useState('');
     const [searchFocused, setSearchFocused] = useState(false);
-    const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
     const [selectedCondition, setSelectedCondition] = useState<string | null>(null);
     const [selectedRadius, setSelectedRadius] = useState<number | null>(null);
     const [filterMenu, setFilterMenu] = useState<FilterMenu>(null);
@@ -136,7 +135,6 @@ export default function MapScreen() {
                             id,
                             name: asText(mural.name) || 'Mural tanpa nama',
                             artist: asText(mural.artist),
-                            category: asText(mural.category),
                             condition: asText(mural.condition),
                             address: asText(mural.address),
                             imageUrl: asText(mural.imageUrl),
@@ -168,10 +166,6 @@ export default function MapScreen() {
         })),
         [markers, userLocation]
     );
-    const categoryOptions = useMemo(
-        () => getFilterOptions(markers, 'category'),
-        [markers]
-    );
     const conditionOptions = useMemo(
         () => getFilterOptions(markers, 'condition'),
         [markers]
@@ -184,7 +178,6 @@ export default function MapScreen() {
     ];
     const filteredMarkers = useMemo(
         () => markersWithDistance.filter(marker =>
-            (!selectedCategory || normalize(marker.category) === selectedCategory) &&
             (!selectedCondition || normalize(marker.condition) === selectedCondition) &&
             (
                 selectedRadius === null ||
@@ -194,7 +187,7 @@ export default function MapScreen() {
                 )
             )
         ),
-        [markersWithDistance, selectedCategory, selectedCondition, selectedRadius]
+        [markersWithDistance, selectedCondition, selectedRadius]
     );
     const searchQuery = normalize(searchText);
     const matchingMarkers = useMemo(
@@ -214,20 +207,16 @@ export default function MapScreen() {
     const selectedMarker = visibleMarkers.find(marker => marker.id === selectedMuralId) || null;
     const searchResults = searchQuery ? matchingMarkers.slice(0, 6) : [];
     const hasActiveFilters = Boolean(
-        searchQuery || selectedCategory || selectedCondition || selectedRadius !== null
+        searchQuery || selectedCondition || selectedRadius !== null
     );
-    const activeOptions = filterMenu === 'category'
-        ? categoryOptions
-        : filterMenu === 'condition'
-            ? conditionOptions
-            : radiusOptions;
-    const activeOptionValue = filterMenu === 'category'
-        ? selectedCategory
-        : filterMenu === 'condition'
-            ? selectedCondition
-            : selectedRadius === null
-                ? 'all'
-                : `${selectedRadius}`;
+    const activeOptions = filterMenu === 'condition'
+        ? conditionOptions
+        : radiusOptions;
+    const activeOptionValue = filterMenu === 'condition'
+        ? selectedCondition
+        : selectedRadius === null
+            ? 'all'
+            : `${selectedRadius}`;
 
     const fitMapToMarkers = useCallback((targetMarkers: MapMarker[]) => {
         if (!mapRef.current || targetMarkers.length === 0) {
@@ -293,7 +282,6 @@ export default function MapScreen() {
     const resetFilters = () => {
         setSearchText('');
         setSearchFocused(false);
-        setSelectedCategory(null);
         setSelectedCondition(null);
         setSelectedRadius(null);
         setFilterMenu(null);
@@ -324,9 +312,7 @@ export default function MapScreen() {
     };
 
     const selectFilterOption = (value: string | null) => {
-        if (filterMenu === 'category') {
-            setSelectedCategory(value);
-        } else if (filterMenu === 'condition') {
+        if (filterMenu === 'condition') {
             setSelectedCondition(value);
         } else if (filterMenu === 'radius') {
             setSelectedRadius(value === null || value === 'all' ? null : Number(value));
@@ -389,7 +375,7 @@ export default function MapScreen() {
                     <Marker
                         key={marker.id}
                         coordinate={{ latitude: marker.latitude, longitude: marker.longitude }}
-                        pinColor={marker.id === selectedMuralId ? '#9a3412' : '#d65a31'}
+                        pinColor={marker.id === selectedMuralId ? Palette.charcoal : Palette.pink}
                         tracksViewChanges={false}
                         onPress={() => focusMarker(marker)}
                     />
@@ -403,25 +389,17 @@ export default function MapScreen() {
                 >
                     <View style={styles.heading}>
                         <View style={styles.headingIcon}>
-                            <FontAwesome6 name="map-location-dot" size={17} iconStyle="solid" color="#fff" />
+                            <FontAwesome6 name="map-location-dot" size={17} iconStyle="solid" color={Palette.charcoal} />
                         </View>
                         <View style={styles.headingText}>
                             <Text style={styles.headingTitle}>Peta Mural</Text>
                             <Text style={styles.headingSubtitle}>Jelajahi mural di sekitar Indonesia</Text>
                         </View>
                         <Text style={styles.markerCount}>{visibleMarkers.length}</Text>
-                        <TouchableOpacity
-                            accessibilityRole="button"
-                            accessibilityLabel="Tambah mural"
-                            onPress={() => router.push('/(tabs)/forminputlocation')}
-                            style={styles.addHeaderButton}
-                        >
-                            <FontAwesome6 name="plus" size={16} iconStyle="solid" color="#fff" />
-                        </TouchableOpacity>
                     </View>
 
                     <View style={styles.searchBox}>
-                        <FontAwesome6 name="magnifying-glass" size={15} iconStyle="solid" color="#64748b" />
+                        <FontAwesome6 name="magnifying-glass" size={15} iconStyle="solid" color={Palette.textMuted} />
                         <TextInput
                             accessibilityLabel="Cari nama mural di peta"
                             value={searchText}
@@ -433,7 +411,7 @@ export default function MapScreen() {
                                 }
                             }}
                             placeholder="Cari nama mural"
-                            placeholderTextColor="#8491a3"
+                            placeholderTextColor={Palette.textMuted}
                             autoCapitalize="none"
                             returnKeyType="search"
                             style={styles.searchInput}
@@ -449,23 +427,12 @@ export default function MapScreen() {
                                 }}
                                 style={styles.searchClear}
                             >
-                                <FontAwesome6 name="xmark" size={14} iconStyle="solid" color="#64748b" />
+                                <FontAwesome6 name="xmark" size={14} iconStyle="solid" color={Palette.textMuted} />
                             </TouchableOpacity>
                         ) : null}
                     </View>
 
                     <View style={styles.filterRow}>
-                        <FilterButton
-                            label={selectedCategory
-                                ? categoryOptions.find(option => option.value === selectedCategory)?.label || 'Kategori'
-                                : 'Kategori'}
-                            active={Boolean(selectedCategory)}
-                            expanded={filterMenu === 'category'}
-                            onPress={() => {
-                                setSearchFocused(false);
-                                setFilterMenu(current => current === 'category' ? null : 'category');
-                            }}
-                        />
                         <FilterButton
                             label={selectedCondition
                                 ? conditionOptions.find(option => option.value === selectedCondition)?.label || 'Kondisi'
@@ -493,7 +460,7 @@ export default function MapScreen() {
                             onPress={resetFilters}
                             style={[styles.resetButton, !hasActiveFilters && styles.disabledControl]}
                         >
-                            <FontAwesome6 name="arrow-rotate-left" size={14} iconStyle="solid" color="#526579" />
+                            <FontAwesome6 name="arrow-rotate-left" size={14} iconStyle="solid" color={Palette.textMuted} />
                         </TouchableOpacity>
                     </View>
 
@@ -509,7 +476,7 @@ export default function MapScreen() {
                                 style={styles.locationRequiredButton}
                             >
                                 {locationLoading ? (
-                                    <ActivityIndicator size="small" color="#1768ac" />
+                                    <ActivityIndicator size="small" color={Palette.charcoal} />
                                 ) : (
                                     <Text style={styles.locationRequiredButtonText}>Aktifkan GPS</Text>
                                 )}
@@ -538,7 +505,7 @@ export default function MapScreen() {
                                 ]}>
                                     {filterMenu === 'radius'
                                         ? 'Semua jarak'
-                                        : `Semua ${filterMenu === 'category' ? 'kategori' : 'kondisi'}`}
+                                        : 'Semua kondisi'}
                                 </Text>
                             </TouchableOpacity>
                             {activeOptions.map(option => (
@@ -572,7 +539,7 @@ export default function MapScreen() {
                                 name="location-crosshairs"
                                 size={12}
                                 iconStyle="solid"
-                                color={userLocation ? '#1768ac' : '#718096'}
+                                color={userLocation ? Palette.charcoal : Palette.textMuted}
                             />
                             <Text numberOfLines={2} style={styles.locationHintText}>
                                 {userLocation
@@ -588,7 +555,7 @@ export default function MapScreen() {
                                     style={styles.locationHintButton}
                                 >
                                     {locationLoading ? (
-                                        <ActivityIndicator size="small" color="#1768ac" />
+                                        <ActivityIndicator size="small" color={Palette.charcoal} />
                                     ) : (
                                         <Text style={styles.locationHintButtonText}>Lokasi</Text>
                                     )}
@@ -607,13 +574,12 @@ export default function MapScreen() {
                                     style={styles.searchResult}
                                 >
                                     <View style={styles.searchResultIcon}>
-                                        <FontAwesome6 name="location-dot" size={13} iconStyle="solid" color="#1768ac" />
+                                        <FontAwesome6 name="location-dot" size={13} iconStyle="solid" color={Palette.yellowOrange} />
                                     </View>
                                     <View style={styles.searchResultText}>
                                         <Text numberOfLines={1} style={styles.searchResultName}>{marker.name}</Text>
                                         <Text numberOfLines={1} style={styles.searchResultMeta}>
                                             {[
-                                                marker.category,
                                                 marker.address,
                                                 formatDistance(marker.distanceMeters),
                                             ].filter(Boolean).join(' · ') || 'Mural'}
@@ -627,7 +593,7 @@ export default function MapScreen() {
                     ) : null}
                     {loading ? (
                         <View style={styles.statusBanner}>
-                            <ActivityIndicator size="small" color="#1768ac" />
+                            <ActivityIndicator size="small" color={Palette.charcoal} />
                             <Text style={styles.statusText}>Memuat mural...</Text>
                         </View>
                     ) : loadError ? (
@@ -646,7 +612,7 @@ export default function MapScreen() {
 
                 {!loading && !loadError && visibleMarkers.length === 0 ? (
                     <View style={styles.emptyState}>
-                        <FontAwesome6 name="map-location-dot" size={20} iconStyle="solid" color="#1768ac" />
+                        <FontAwesome6 name="map-location-dot" size={20} iconStyle="solid" color={Palette.pink} />
                         <Text style={styles.emptyTitle}>
                             {markers.length === 0
                                 ? 'Belum ada mural berkoordinat valid'
@@ -672,9 +638,9 @@ export default function MapScreen() {
                         style={styles.mapActionButton}
                     >
                         {locationLoading ? (
-                            <ActivityIndicator size="small" color="#1768ac" />
+                            <ActivityIndicator size="small" color={Palette.charcoal} />
                         ) : (
-                            <FontAwesome6 name="location-crosshairs" size={19} iconStyle="solid" color="#1768ac" />
+                            <FontAwesome6 name="location-crosshairs" size={19} iconStyle="solid" color={Palette.charcoal} />
                         )}
                     </TouchableOpacity>
                     <TouchableOpacity
@@ -687,7 +653,7 @@ export default function MapScreen() {
                             visibleMarkers.length === 0 && styles.disabledControl,
                         ]}
                     >
-                        <FontAwesome6 name="expand" size={17} iconStyle="solid" color="#1768ac" />
+                        <FontAwesome6 name="expand" size={17} iconStyle="solid" color={Palette.charcoal} />
                     </TouchableOpacity>
                 </View>
 
@@ -701,7 +667,7 @@ export default function MapScreen() {
                         <View style={styles.markerInfo}>
                             <Text numberOfLines={1} style={styles.markerName}>{selectedMarker.name}</Text>
                             <Text numberOfLines={1} style={styles.markerMeta}>
-                                {[selectedMarker.category, selectedMarker.condition].filter(Boolean).join(' · ') || 'Kategori/kondisi belum tersedia'}
+                                {selectedMarker.condition || 'Kondisi belum tersedia'}
                             </Text>
                             {selectedMarker.address ? (
                                 <Text numberOfLines={1} style={styles.markerAddress}>
@@ -731,7 +697,7 @@ export default function MapScreen() {
                                     onPress={() => void openDirections(selectedMarker)}
                                     style={styles.navigationButton}
                                 >
-                                    <FontAwesome6 name="turn-up" size={11} iconStyle="solid" color="#fff" />
+                                    <FontAwesome6 name="turn-up" size={11} iconStyle="solid" color={Palette.charcoal} />
                                     <Text style={styles.navigationButtonText}>Navigasi</Text>
                                 </TouchableOpacity>
                             </View>
@@ -742,7 +708,7 @@ export default function MapScreen() {
                             onPress={() => setSelectedMuralId(null)}
                             style={styles.closeCardButton}
                         >
-                            <FontAwesome6 name="xmark" size={13} iconStyle="solid" color="#526579" />
+                            <FontAwesome6 name="xmark" size={13} iconStyle="solid" color={Palette.textMuted} />
                         </TouchableOpacity>
                     </View>
                 ) : null}
@@ -754,20 +720,15 @@ export default function MapScreen() {
 const styles = StyleSheet.create({
     container: {
         flex: 1,
-        backgroundColor: '#e3e8ee',
+        backgroundColor: Palette.offWhite,
     },
     topPanel: {
         position: 'absolute',
         left: 12,
         right: 12,
         padding: 12,
-        borderRadius: 16,
-        backgroundColor: 'rgba(255,255,255,0.97)',
-        elevation: 5,
-        shadowColor: '#102a43',
-        shadowOffset: { width: 0, height: 3 },
-        shadowOpacity: 0.14,
-        shadowRadius: 8,
+        borderRadius: 10,
+        backgroundColor: Palette.surface,
     },
     heading: {
         flexDirection: 'row',
@@ -781,19 +742,19 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         justifyContent: 'center',
         borderRadius: 10,
-        backgroundColor: '#1768ac',
+        backgroundColor: Palette.softYellow,
     },
     headingText: {
         flex: 1,
     },
     headingTitle: {
-        color: '#1e293b',
+        color: Palette.charcoal,
         fontSize: 16,
         fontWeight: '700',
     },
     headingSubtitle: {
         marginTop: 1,
-        color: '#718096',
+        color: Palette.textMuted,
         fontSize: 11,
     },
     markerCount: {
@@ -801,21 +762,12 @@ const styles = StyleSheet.create({
         paddingHorizontal: 8,
         paddingVertical: 5,
         overflow: 'hidden',
-        borderRadius: 10,
-        backgroundColor: '#e8f2fb',
-        color: '#1768ac',
+        borderRadius: 6,
+        backgroundColor: Palette.pinkSoft,
+        color: Palette.charcoal,
         textAlign: 'center',
         fontSize: 12,
         fontWeight: '700',
-    },
-    addHeaderButton: {
-        width: 34,
-        height: 34,
-        marginLeft: 8,
-        alignItems: 'center',
-        justifyContent: 'center',
-        borderRadius: 11,
-        backgroundColor: '#1768ac',
     },
     searchBox: {
         height: 44,
@@ -823,16 +775,16 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         paddingHorizontal: 11,
         borderWidth: 1,
-        borderColor: '#e1e7ee',
-        borderRadius: 11,
-        backgroundColor: '#f8fafc',
+        borderColor: Palette.border,
+        borderRadius: 7,
+        backgroundColor: Palette.surface,
         gap: 8,
     },
     searchInput: {
         flex: 1,
         height: '100%',
         paddingVertical: 0,
-        color: '#263445',
+        color: Palette.charcoal,
         fontSize: 14,
     },
     searchClear: {
@@ -856,23 +808,23 @@ const styles = StyleSheet.create({
         justifyContent: 'space-between',
         paddingHorizontal: 10,
         borderWidth: 1,
-        borderColor: '#e1e7ee',
+        borderColor: Palette.border,
         borderRadius: 9,
-        backgroundColor: '#fff',
+        backgroundColor: Palette.surface,
         gap: 6,
     },
     filterButtonActive: {
-        borderColor: '#a9cbea',
-        backgroundColor: '#f0f7fd',
+        borderColor: Palette.charcoal,
+        backgroundColor: Palette.charcoal,
     },
     filterButtonText: {
         flex: 1,
-        color: '#526579',
+        color: Palette.textMuted,
         fontSize: 12,
         fontWeight: '600',
     },
     filterButtonTextActive: {
-        color: '#1768ac',
+        color: Palette.surface,
     },
     resetButton: {
         width: 36,
@@ -880,9 +832,9 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         justifyContent: 'center',
         borderWidth: 1,
-        borderColor: '#e1e7ee',
+        borderColor: Palette.border,
         borderRadius: 9,
-        backgroundColor: '#fff',
+        backgroundColor: Palette.surface,
     },
     disabledControl: {
         opacity: 0.45,
@@ -897,21 +849,21 @@ const styles = StyleSheet.create({
         paddingHorizontal: 11,
         paddingVertical: 7,
         borderWidth: 1,
-        borderColor: '#e1e7ee',
-        borderRadius: 16,
-        backgroundColor: '#fff',
+        borderColor: Palette.border,
+        borderRadius: 7,
+        backgroundColor: Palette.surface,
     },
     optionChipActive: {
-        borderColor: '#1768ac',
-        backgroundColor: '#e8f2fb',
+        borderColor: Palette.charcoal,
+        backgroundColor: Palette.charcoal,
     },
     optionText: {
-        color: '#526579',
+        color: Palette.textMuted,
         fontSize: 12,
         fontWeight: '500',
     },
     optionTextActive: {
-        color: '#1768ac',
+        color: Palette.surface,
         fontWeight: '700',
     },
     locationRequired: {
@@ -923,7 +875,7 @@ const styles = StyleSheet.create({
     },
     locationRequiredText: {
         flex: 1,
-        color: '#718096',
+        color: Palette.textMuted,
         fontSize: 12,
     },
     locationRequiredButton: {
@@ -932,11 +884,11 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         justifyContent: 'center',
         paddingHorizontal: 10,
-        borderRadius: 9,
-        backgroundColor: '#e8f2fb',
+        borderRadius: 7,
+        backgroundColor: Palette.surface,
     },
     locationRequiredButtonText: {
-        color: '#1768ac',
+        color: Palette.charcoal,
         fontSize: 12,
         fontWeight: '700',
     },
@@ -948,7 +900,7 @@ const styles = StyleSheet.create({
     },
     locationHintText: {
         flex: 1,
-        color: '#718096',
+        color: Palette.textMuted,
         fontSize: 11,
     },
     locationHintButton: {
@@ -956,11 +908,11 @@ const styles = StyleSheet.create({
         minHeight: 28,
         alignItems: 'center',
         justifyContent: 'center',
-        borderRadius: 8,
-        backgroundColor: '#e8f2fb',
+        borderRadius: 7,
+        backgroundColor: Palette.pinkSoft,
     },
     locationHintButtonText: {
-        color: '#1768ac',
+        color: Palette.charcoal,
         fontSize: 11,
         fontWeight: '700',
     },
@@ -968,7 +920,7 @@ const styles = StyleSheet.create({
         maxHeight: 220,
         marginTop: 8,
         borderTopWidth: 1,
-        borderTopColor: '#edf1f5',
+        borderTopColor: Palette.border,
     },
     searchResult: {
         minHeight: 48,
@@ -976,7 +928,7 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         paddingVertical: 7,
         borderBottomWidth: StyleSheet.hairlineWidth,
-        borderBottomColor: '#edf1f5',
+        borderBottomColor: Palette.border,
         gap: 9,
     },
     searchResultIcon: {
@@ -984,25 +936,25 @@ const styles = StyleSheet.create({
         height: 28,
         alignItems: 'center',
         justifyContent: 'center',
-        borderRadius: 9,
-        backgroundColor: '#e8f2fb',
+        borderRadius: 7,
+        backgroundColor: Palette.softYellow,
     },
     searchResultText: {
         flex: 1,
     },
     searchResultName: {
-        color: '#263445',
+        color: Palette.charcoal,
         fontSize: 13,
         fontWeight: '600',
     },
     searchResultMeta: {
         marginTop: 2,
-        color: '#718096',
+        color: Palette.textMuted,
         fontSize: 11,
     },
     searchEmpty: {
         paddingVertical: 12,
-        color: '#718096',
+        color: Palette.textMuted,
         textAlign: 'center',
         fontSize: 12,
     },
@@ -1012,13 +964,13 @@ const styles = StyleSheet.create({
         marginTop: 8,
         paddingHorizontal: 12,
         paddingVertical: 9,
-        borderRadius: 10,
-        backgroundColor: '#fff',
+        borderRadius: 6,
+        backgroundColor: Palette.surface,
         gap: 8,
-        elevation: 3,
+        elevation: 1,
     },
     statusText: {
-        color: '#526579',
+        color: Palette.textMuted,
         fontSize: 12,
     },
     errorBanner: {
@@ -1026,24 +978,23 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         marginTop: 8,
         padding: 10,
-        borderRadius: 11,
-        backgroundColor: '#fff1f0',
+        borderRadius: 7,
+        backgroundColor: Palette.offWhite,
         gap: 8,
-        elevation: 3,
     },
     errorText: {
         flex: 1,
-        color: '#9f2d27',
+        color: Palette.danger,
         fontSize: 12,
     },
     retryButton: {
         paddingHorizontal: 9,
         paddingVertical: 6,
-        borderRadius: 7,
-        backgroundColor: '#fff',
+        borderRadius: 5,
+        backgroundColor: Palette.surface,
     },
     retryText: {
-        color: '#1768ac',
+        color: Palette.charcoal,
         fontSize: 12,
         fontWeight: '700',
     },
@@ -1054,20 +1005,19 @@ const styles = StyleSheet.create({
         right: 26,
         alignItems: 'center',
         padding: 18,
-        borderRadius: 14,
-        backgroundColor: 'rgba(255,255,255,0.96)',
-        elevation: 3,
+        borderRadius: 9,
+        backgroundColor: Palette.offWhite,
     },
     emptyTitle: {
         marginTop: 7,
-        color: '#263445',
+        color: Palette.charcoal,
         textAlign: 'center',
         fontSize: 14,
         fontWeight: '700',
     },
     emptyText: {
         marginTop: 4,
-        color: '#718096',
+        color: Palette.textMuted,
         textAlign: 'center',
         fontSize: 12,
         lineHeight: 17,
@@ -1082,13 +1032,13 @@ const styles = StyleSheet.create({
         height: 44,
         alignItems: 'center',
         justifyContent: 'center',
-        borderRadius: 14,
-        backgroundColor: '#fff',
-        elevation: 5,
-        shadowColor: '#102a43',
+        borderRadius: 10,
+        backgroundColor: Palette.surface,
+        elevation: 1,
+        shadowColor: Palette.charcoal,
         shadowOffset: { width: 0, height: 2 },
-        shadowOpacity: 0.16,
-        shadowRadius: 5,
+        shadowOpacity: 0.06,
+        shadowRadius: 3,
     },
     markerCard: {
         position: 'absolute',
@@ -1099,18 +1049,18 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         padding: 11,
         paddingRight: 30,
-        borderRadius: 16,
-        backgroundColor: '#fff',
-        elevation: 7,
-        shadowColor: '#102a43',
-        shadowOffset: { width: 0, height: 4 },
-        shadowOpacity: 0.18,
-        shadowRadius: 8,
+        borderRadius: 10,
+        backgroundColor: Palette.surface,
+        elevation: 2,
+        shadowColor: Palette.charcoal,
+        shadowOffset: { width: 0, height: 2 },
+        shadowOpacity: 0.07,
+        shadowRadius: 4,
     },
     markerThumbnail: {
         width: 82,
         height: 112,
-        borderRadius: 11,
+        borderRadius: 3,
         flexShrink: 0,
     },
     markerInfo: {
@@ -1120,29 +1070,29 @@ const styles = StyleSheet.create({
         paddingLeft: 11,
     },
     markerName: {
-        color: '#1e293b',
+        color: Palette.charcoal,
         fontSize: 15,
         fontWeight: '700',
     },
     markerMeta: {
         marginTop: 4,
-        color: '#1768ac',
+        color: Palette.charcoal,
         fontSize: 12,
         fontWeight: '600',
     },
     markerAddress: {
         marginTop: 4,
-        color: '#64748b',
+        color: Palette.textMuted,
         fontSize: 11,
     },
     markerArtist: {
         marginTop: 3,
-        color: '#64748b',
+        color: Palette.textMuted,
         fontSize: 11,
     },
     markerDistance: {
         marginTop: 3,
-        color: '#526579',
+        color: Palette.textMuted,
         fontSize: 11,
         fontWeight: '600',
     },
@@ -1159,12 +1109,12 @@ const styles = StyleSheet.create({
         justifyContent: 'center',
         paddingHorizontal: 11,
         borderWidth: 1,
-        borderColor: '#c9dced',
-        borderRadius: 9,
-        backgroundColor: '#f5f9fd',
+        borderColor: Palette.border,
+        borderRadius: 6,
+        backgroundColor: Palette.offWhite,
     },
     detailButtonText: {
-        color: '#1768ac',
+        color: Palette.charcoal,
         fontSize: 12,
         fontWeight: '700',
     },
@@ -1174,12 +1124,12 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         justifyContent: 'center',
         paddingHorizontal: 10,
-        borderRadius: 9,
-        backgroundColor: '#1768ac',
+        borderRadius: 6,
+        backgroundColor: Palette.softYellow,
         gap: 5,
     },
     navigationButtonText: {
-        color: '#fff',
+        color: Palette.charcoal,
         fontSize: 12,
         fontWeight: '700',
     },
@@ -1192,6 +1142,6 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         justifyContent: 'center',
         borderRadius: 13,
-        backgroundColor: '#f1f5f9',
+        backgroundColor: Palette.offWhite,
     },
 });

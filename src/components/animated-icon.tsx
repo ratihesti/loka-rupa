@@ -1,9 +1,12 @@
 import { Image } from 'expo-image';
+import FontAwesome6 from '@expo/vector-icons/FontAwesome6';
 import * as SplashScreen from 'expo-splash-screen';
 import { useState } from 'react';
-import { Dimensions, StyleSheet, View } from 'react-native';
+import { Dimensions, StyleSheet, Text, View } from 'react-native';
 import Animated, { Easing, Keyframe } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
+
+import { Palette } from '@/constants/theme';
 
 const INITIAL_SCALE_FACTOR = Dimensions.get('screen').height / 90;
 const DURATION = 600;
@@ -33,7 +36,14 @@ export function AnimatedSplashOverlay() {
     },
   });
 
-  const image = <Image style={styles.image} source={require('@/assets/images/logo_ugm.png')} />;
+  const brand = (
+    <>
+      <View style={styles.brandMark}>
+        <FontAwesome6 name="palette" size={30} iconStyle="solid" color={Palette.charcoal} />
+      </View>
+      <Text style={styles.brandName}>LOKA RUPA</Text>
+    </>
+  );
 
   return animate ? (
     <Animated.View
@@ -44,7 +54,7 @@ export function AnimatedSplashOverlay() {
         }
       })}
       style={styles.splashOverlay}>
-      {image}
+      {brand}
     </Animated.View>
   ) : (
     <View
@@ -54,7 +64,7 @@ export function AnimatedSplashOverlay() {
         });
       }}
       style={styles.splashOverlay}>
-      {image}
+      {brand}
     </View>
   );
 }
@@ -133,16 +143,31 @@ const styles = StyleSheet.create({
   },
   background: {
     borderRadius: 40,
-    experimental_backgroundImage: `linear-gradient(180deg, #3C9FFE, #0274DF)`,
+    backgroundColor: Palette.pink,
     width: 128,
     height: 128,
     position: 'absolute',
   },
   splashOverlay: {
     ...StyleSheet.absoluteFill,
-    backgroundColor: '#208AEF',
+    backgroundColor: Palette.offWhite,
     alignItems: 'center',
     justifyContent: 'center',
+    gap: 12,
     zIndex: 1000,
+  },
+  brandMark: {
+    width: 76,
+    height: 76,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 24,
+    backgroundColor: Palette.pink,
+  },
+  brandName: {
+    color: Palette.charcoal,
+    fontSize: 15,
+    fontWeight: '800',
+    letterSpacing: 2,
   },
 });
