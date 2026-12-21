@@ -88,7 +88,7 @@ Identitas visual Loka Rupa mengusung konsep minimalis, modern, dan artistik deng
 | Off White | `#FFFCF9` | Warna dasar antarmuka aplikasi. |
 | Orange Yellow | `#F9A620` | Aksen visual pendukung. |
 | Soft Yellow | `#FFCE5C` | Aksen dan penekanan elemen antarmuka. |
-| Pink | `#F3688B` | Aksen utama dan identitas visual aplikasi. |
+| Pink | `#F3688B` | Aksen warna kontras. |
 
 <p align="center">
   <img src="https://img.shields.io/badge/212227-212227?style=for-the-badge">
