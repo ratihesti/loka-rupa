@@ -1,17 +1,14 @@
-import { MuralPhotoDraftPicker } from '@/components/mural-photo-draft';
 import {
     MuralPhotoCover,
     MuralPhotoGallery,
     useMuralPhotoCollection,
 } from '@/components/mural-photo-gallery';
 import { database } from '@/config/firebaseConfig';
-import { useMuralPhotoDraft } from '@/hooks/use-mural-photo-draft';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { get, ref } from 'firebase/database';
 import { useEffect, useState } from 'react';
 import {
     ActivityIndicator,
-    Alert,
     ScrollView,
     StyleSheet,
     Text,
@@ -52,7 +49,6 @@ export default function MuralDetailScreen() {
     const muralId = Array.isArray(params.id) ? params.id[0] : params.id;
     const [mural, setMural] = useState<MuralDetails | null>(null);
     const [status, setStatus] = useState<LoadStatus>('loading');
-    const draft = useMuralPhotoDraft();
     const collection = useMuralPhotoCollection(muralId || '');
 
     useEffect(() => {
@@ -108,31 +104,6 @@ export default function MuralDetailScreen() {
         };
     }, [muralId]);
 
-    const savePendingPhotos = async () => {
-        if (!muralId || draft.photos.length === 0 || draft.isSaving) {
-            return;
-        }
-
-        try {
-            const result = await draft.savePhotos(muralId);
-            const messages = [`Berhasil menyimpan ${result.savedIds.length} foto.`];
-            if (result.oversizedNames.length > 0) {
-                messages.push(
-                    `${result.oversizedNames.length} foto dilewati karena tetap melebihi 250 KiB setelah kompresi.`
-                );
-            }
-            if (result.failed.length > 0) {
-                messages.push(
-                    `Gagal menyimpan: ${result.failed.map(item => item.name).join(', ')}. Foto tersebut masih dapat dicoba lagi.`
-                );
-            }
-            Alert.alert('Hasil penyimpanan foto', messages.join('\n\n'));
-        } catch (error) {
-            console.error('Gagal menyimpan foto mural:', error);
-            Alert.alert('Error', 'Gagal menyimpan foto mural. Silakan coba lagi.');
-        }
-    };
-
     return (
         <SafeAreaProvider style={styles.screen}>
             <SafeAreaView style={styles.screen}>
@@ -144,6 +115,21 @@ export default function MuralDetailScreen() {
                     style={styles.backButton}
                 >
                     <Text style={styles.backText}>Kembali</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                    accessibilityRole="button"
+                    disabled={!muralId}
+                    onPress={() => {
+                        if (muralId) {
+                            router.push({
+                                pathname: '/formeditlocation',
+                                params: { id: muralId },
+                            });
+                        }
+                    }}
+                    style={styles.editButton}
+                >
+                    <Text style={styles.editButtonText}>Edit Data Mural</Text>
                 </TouchableOpacity>
 
                 {status === 'loading' ? (
@@ -179,36 +165,6 @@ export default function MuralDetailScreen() {
 
                         <View style={styles.gallerySection}>
                             <Text style={styles.sectionTitle}>Galeri Foto</Text>
-                            <MuralPhotoDraftPicker draft={draft} />
-
-                            {draft.photos.length > 0 && (
-                                <View style={styles.pendingSection}>
-                                    <Text style={styles.subheading}>Foto yang akan disimpan</Text>
-                                    <TouchableOpacity
-                                        accessibilityRole="button"
-                                        disabled={draft.isSaving}
-                                        onPress={savePendingPhotos}
-                                        style={[
-                                            styles.actionButton,
-                                            draft.isSaving && styles.disabledButton,
-                                        ]}
-                                    >
-                                        {draft.isSaving ? (
-                                            <View style={styles.savingIndicator}>
-                                                <ActivityIndicator color="#fff" />
-                                                <Text style={styles.actionButtonText}>
-                                                    Memproses foto satu per satu...
-                                                </Text>
-                                            </View>
-                                        ) : (
-                                            <Text style={styles.actionButtonText}>
-                                                Simpan {draft.photos.length} Foto
-                                            </Text>
-                                        )}
-                                    </TouchableOpacity>
-                                </View>
-                            )}
-
                             <MuralPhotoGallery collection={collection} />
                         </View>
                     </ScrollView>
@@ -231,6 +187,19 @@ const styles = StyleSheet.create({
     backText: {
         color: '#0275d8',
         fontSize: 16,
+        fontWeight: '600',
+    },
+    editButton: {
+        alignSelf: 'flex-end',
+        marginHorizontal: 16,
+        marginBottom: 8,
+        paddingHorizontal: 14,
+        paddingVertical: 10,
+        borderRadius: 8,
+        backgroundColor: '#0275d8',
+    },
+    editButtonText: {
+        color: '#fff',
         fontWeight: '600',
     },
     stateContainer: {
@@ -257,40 +226,6 @@ const styles = StyleSheet.create({
         fontSize: 20,
         fontWeight: 'bold',
         marginBottom: 12,
-    },
-    subheading: {
-        color: '#374151',
-        fontSize: 16,
-        fontWeight: '600',
-        marginBottom: 10,
-    },
-    actionButton: {
-        minHeight: 46,
-        paddingHorizontal: 16,
-        paddingVertical: 12,
-        borderRadius: 8,
-        alignItems: 'center',
-        justifyContent: 'center',
-        backgroundColor: '#0275d8',
-        marginBottom: 12,
-    },
-    disabledButton: {
-        opacity: 0.6,
-    },
-    actionButtonText: {
-        color: '#fff',
-        fontSize: 15,
-        fontWeight: '600',
-        textAlign: 'center',
-    },
-    pendingSection: {
-        marginTop: 8,
-        marginBottom: 10,
-    },
-    savingIndicator: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 10,
     },
     name: {
         color: '#111827',
