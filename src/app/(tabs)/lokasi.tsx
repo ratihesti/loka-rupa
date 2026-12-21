@@ -11,77 +11,105 @@ import { onValue, ref, remove } from 'firebase/database';
 
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
-import { useRouter } from 'expo-router';
+
+type Mural = {
+    id: string;
+    name: string;
+    artist: string;
+    category: string;
+    condition: string;
+    address: string;
+};
+
+type MuralSection = {
+    title: string;
+    data: Mural[];
+};
 
 export default function LokasiScreen() {
-    const [sections, setSections] = useState<any[]>([]);
+    const [sections, setSections] = useState<MuralSection[]>([]);
     const [loading, setLoading] = useState(true);
     const [refreshing, setRefreshing] = useState(false);
+    const [loadError, setLoadError] = useState('');
 
-    // get route from useRouter
-    const router = useRouter();
-
-    // Mengambil data lokasi dari Firebase
     useEffect(() => {
-        const pointsRef = ref(db, 'points/');
-        const unsubscribe = onValue(pointsRef, (snapshot) => {
-            const data = snapshot.val();
-            setSections(
-                data
-                    ? [{
-                        title: 'Lokasi Tersimpan',
-                        data: Object.keys(data).map(key => ({
-                            id: key,
-                            ...data[key]
-                        }))
-                    }]
-                    : []
-            );
-            setLoading(false);
-        }, (error) => {
-            console.error(error);
-            setLoading(false);
-        });
+        const muralsRef = ref(db, 'murals/');
+        const unsubscribe = onValue(
+            muralsRef,
+            (snapshot) => {
+                const data = snapshot.val() as Record<string, unknown> | null;
+                const murals = data
+                    ? Object.entries(data).map(([id, value]): Mural => {
+                        const mural = value && typeof value === 'object'
+                            ? value as Record<string, unknown>
+                            : {};
+                        const asText = (field: unknown) =>
+                            typeof field === 'string' ? field : '';
+
+                        return {
+                            id,
+                            name: asText(mural.name),
+                            artist: asText(mural.artist),
+                            category: asText(mural.category),
+                            condition: asText(mural.condition),
+                            address: asText(mural.address),
+                        };
+                    })
+                    : [];
+
+                setSections(
+                    murals.length > 0
+                        ? [{ title: 'Daftar Mural', data: murals }]
+                        : []
+                );
+                setLoadError('');
+                setLoading(false);
+            },
+            (error) => {
+                console.error('Gagal mengambil data mural:', error);
+                setLoadError('Gagal memuat daftar mural. Periksa koneksi atau akses Firebase.');
+                setLoading(false);
+            }
+        );
 
         return () => unsubscribe();
     }, []);
 
-    // Refresh halaman
     const onRefresh = useCallback(() => {
         setRefreshing(true);
         setTimeout(() => setRefreshing(false), 1000);
     }, []);
 
-    // Menghapus lokasi dari Firebase
     const handleDelete = (id: string) => {
-        Alert.alert('Hapus Lokasi', 'Apakah Anda yakin ingin menghapus lokasi ini?', [
+        Alert.alert('Hapus Mural', 'Apakah Anda yakin ingin menghapus mural ini?', [
             { text: 'Batal', style: 'cancel' },
             {
                 text: 'Hapus',
                 style: 'destructive',
-                onPress: () => remove(ref(db, `points/${id}`))
+                onPress: async () => {
+                    try {
+                        await remove(ref(db, `murals/${id}`));
+                    } catch (error) {
+                        console.error('Gagal menghapus mural:', error);
+                        Alert.alert('Error', 'Gagal menghapus data mural.');
+                    }
+                }
             }
         ]);
-    };
-
-    // Navigate to form edit screen
-    const handleEdit = (item: any) => {
-        router.push({
-            pathname: "/formeditlocation",
-            params: {
-                id: item.id,
-                name: item.name,
-                description: item.description,
-                coordinates: item.coordinates,
-                accuration: item.accuration || ''
-            }
-        });
     };
 
     if (loading) {
         return (
             <ThemedView style={styles.container}>
                 <ActivityIndicator size="large" />
+            </ThemedView>
+        );
+    }
+
+    if (loadError) {
+        return (
+            <ThemedView style={styles.emptyContainer}>
+                <ThemedText>{loadError}</ThemedText>
             </ThemedView>
         );
     }
@@ -100,14 +128,19 @@ export default function LokasiScreen() {
                                         {item.name}
                                     </ThemedText>
                                     <ThemedText style={styles.itemData}>
-                                        {item.description}
+                                        Seniman: {item.artist || '-'}
                                     </ThemedText>
                                     <ThemedText style={styles.itemData}>
-                                        {item.coordinates}
+                                        Kategori: {item.category || '-'}
+                                    </ThemedText>
+                                    <ThemedText style={styles.itemData}>
+                                        Kondisi: {item.condition || '-'}
+                                    </ThemedText>
+                                    <ThemedText style={styles.itemData}>
+                                        Alamat: {item.address || '-'}
                                     </ThemedText>
                                 </View>
 
-                                {/* Tombol edit dan delete */}
                                 <View style={styles.viewButton}>
                                     <TouchableOpacity
                                         onPress={() => handleDelete(item.id)}
@@ -118,18 +151,6 @@ export default function LokasiScreen() {
                                             size={24}
                                             iconStyle="solid"
                                             color="#f00"
-                                        />
-                                    </TouchableOpacity>
-
-                                    <TouchableOpacity
-                                        onPress={() => handleEdit(item)}
-                                        style={styles.deleteButton}
-                                    >
-                                        <FontAwesome6
-                                            name="pencil"
-                                            size={24}
-                                            iconStyle="solid"
-                                            color="#ffa500ff"
                                         />
                                     </TouchableOpacity>
                                 </View>
@@ -151,7 +172,7 @@ export default function LokasiScreen() {
             ) : (
                 <ThemedView style={styles.emptyContainer}>
                     <ThemedText>
-                        Tidak ada data lokasi tersimpan.
+                        Belum ada data mural tersimpan.
                     </ThemedText>
                 </ThemedView>
             )}
