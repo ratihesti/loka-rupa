@@ -8,6 +8,7 @@ import {
 import { database as db } from '@/config/firebaseConfig';
 import FontAwesome6 from '@expo/vector-icons/FontAwesome6';
 import { onValue, ref, remove } from 'firebase/database';
+import { useRouter } from 'expo-router';
 
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
@@ -31,6 +32,7 @@ export default function LokasiScreen() {
     const [loading, setLoading] = useState(true);
     const [refreshing, setRefreshing] = useState(false);
     const [loadError, setLoadError] = useState('');
+    const router = useRouter();
 
     useEffect(() => {
         const muralsRef = ref(db, 'murals/');
@@ -98,6 +100,13 @@ export default function LokasiScreen() {
         ]);
     };
 
+    const handleEdit = (id: string) => {
+        router.push({
+            pathname: '/formeditlocation',
+            params: { id },
+        });
+    };
+
     if (loading) {
         return (
             <ThemedView style={styles.container}>
@@ -151,6 +160,17 @@ export default function LokasiScreen() {
                                             size={24}
                                             iconStyle="solid"
                                             color="#f00"
+                                        />
+                                    </TouchableOpacity>
+                                    <TouchableOpacity
+                                        onPress={() => handleEdit(item.id)}
+                                        style={styles.deleteButton}
+                                    >
+                                        <FontAwesome6
+                                            name="pencil"
+                                            size={24}
+                                            iconStyle="solid"
+                                            color="#ffa500ff"
                                         />
                                     </TouchableOpacity>
                                 </View>
